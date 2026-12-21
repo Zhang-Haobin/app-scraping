@@ -223,7 +223,8 @@ def percentage_badge_box(rgb, region, scale):
     strip = rgb[top:top + 18 * scale, start:right - 6 * scale].astype(np.int16)
     # Sample the card beside the badge at the same height. The card may be tinted.
     background = np.median(strip[:, :10 * scale], axis=1, keepdims=True)
-    shaded = (np.max(background - strip, axis=2) >= 6).astype(np.uint8)
+    drop = np.max(background - strip, axis=2)
+    shaded = (drop >= 6).astype(np.uint8)
     contours, _ = cv2.findContours(shaded, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     boxes = []
     for contour in contours:
@@ -232,7 +233,47 @@ def percentage_badge_box(rgb, region, scale):
         if (18 * scale <= width <= 38 * scale and 10 * scale <= height <= 18 * scale
                 and 5 * scale <= gap <= 13 * scale and cv2.contourArea(contour) >= 0.70 * width * height):
             boxes.append((start + x, top + y, start + x + width, top + y + height))
-    return boxes[0] if len(boxes) == 1 else None
+    if len(boxes) == 1:
+        return boxes[0]
+
+    # Fallback when option text physically touches/overlaps the pill's left or bottom edge:
+    # dark text strokes merge into the raw `drop >= 6` contour. Separate the pill using its
+    # uniform flat fill color sampled from the upper-right area above the option text line.
+    bg_band = strip[2 * scale:8 * scale, :10 * scale]
+    tr_patch = strip[2 * scale:8 * scale, -16 * scale:-6 * scale]
+    if bg_band.size == 0 or tr_patch.size == 0:
+        return None
+    bg_luma = bg_band.mean(axis=2)
+    bg_pixels = bg_band[bg_luma >= np.percentile(bg_luma, 50)]
+    tr_bg = np.median(bg_pixels, axis=0)
+    tr_drop = np.max(tr_bg - tr_patch, axis=2)
+    if np.median(tr_drop) < 5:
+        return None
+    pill_candidates = tr_patch[(tr_drop >= 5) & (tr_drop <= 45)]
+    if len(pill_candidates) < 10:
+        return None
+    pill_rgb = np.median(pill_candidates, axis=0)
+    near_pill = (np.max(np.abs(strip - pill_rgb), axis=2) <= 5).astype(np.uint8)
+    closed = cv2.morphologyEx(near_pill, cv2.MORPH_CLOSE, np.ones((2 * scale + 1, 2 * scale + 1), np.uint8))
+    opened = cv2.morphologyEx(closed, cv2.MORPH_OPEN, np.ones((3 * scale, 3 * scale), np.uint8))
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
+    fboxes = []
+    for label in range(1, num_labels):
+        x, y, width, height, area = stats[label]
+        gap = right - (start + x + width)
+        if not (15 * scale <= width <= 38 * scale and 7 * scale <= height <= 18 * scale
+                and 5 * scale <= gap <= 13 * scale and area >= 0.65 * width * height):
+            continue
+        # Tighten to actual `near_pill` pixels connected to this component's closed body
+        # so rounded corners are preserved without jumping across white gaps to the card border.
+        _, clabels = cv2.connectedComponents(closed, connectivity=8)
+        target_ids = set(np.unique(clabels[labels == label])) - {0}
+        tight = (near_pill == 1) & np.isin(clabels, list(target_ids))
+        ys, xs = np.nonzero(tight)
+        if len(xs):
+            fboxes.append((start + int(xs.min()), top + int(ys.min()),
+                           start + int(xs.max()) + 1, top + int(ys.max()) + 1))
+    return fboxes[0] if len(fboxes) == 1 else None
 
 
 def find_layout(image, scale, templates):

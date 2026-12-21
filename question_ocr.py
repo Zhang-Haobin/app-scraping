@@ -36,16 +36,20 @@ RISK = re.compile(r"\([ivxl]+\)|\d|%|[不毋未無非勿沒]|條[第款]|款額"
 SIDE_UI = re.compile(r"(?:[\d.]+\s*[%％]|[xX×✓✔vV√][)）]?|你.{0,2}選擇)$")
 SIDE_MARK = re.compile(r"(?:[xX×✓✔vV√][)）]?|你.{0,2}選擇)$")
 TRANSLATION_LABEL = re.compile(r"^\s*(?:English translation|英文翻譯|英文譯文)[：:]?\s*$", re.IGNORECASE)
-PARENS = re.compile(r"([（(])([^()（）\n]{1,20})([)）])")
+PARENS = re.compile(r"([（(])([^()（）\n]{0,20})([)）])")
+SUSPECT_ROMAN = re.compile(r"^(?:|[il1fvm|!]{1,5})$", re.IGNORECASE)
+STATUTE_PREFIX = re.compile(r"第\s*\d+[A-Za-z]?$")
+STATUTE_SUFFIX = re.compile(r"^\s*(?:[條款段項節]|[（(][a-zA-Z0-9]{1,3}[)）])")
 
 
 @dataclass(frozen=True)
 class OCROptions:
-    retry_policy: str = "baseline"
+    retry_policy: str = "off"
     retry_confidence: float = 0.60
     retry_budget: int = 2
-    filter_stat_badges: bool = False
-    primary_path: str = "stitched"
+    filter_stat_badges: bool = True
+    primary_path: str = "per_image"
+    ocr_input_mode: str = "color"
 
 
 @dataclass
@@ -214,16 +218,33 @@ def verify_roman_text(text, groups, *, leading_only=False):
     return text, True
 
 
-def prepare_line(line, region, gray, scale, options):
+def prepare_line(line, region, gray, scale, options, notes=None):
     text = unicodedata.normalize("NFKC", line["text"])
     baseline_trigger = line["confidence"] < 0.8 or bool(RISK.search(text))
     option = region.field.startswith("test_answer_")
     reading, verified_groups = line, []
-    if baseline_trigger and "(" in text and (option or text.startswith("(")):
+    matches = list(PARENS.finditer(text))
+    if matches:
         groups = roman_groups(gray, line["canvas_bbox_px"], region, scale)
-        verified_text, verified = verify_roman_text(line["text"], groups, leading_only=not option)
+        verified_text, verified = verify_roman_text(line["text"], groups, leading_only=False)
         if verified:
             reading, verified_groups = {**line, "text": verified_text, "reading": "roman_glyphs"}, groups
+        elif notes is not None:
+            match_texts = [match.group(2) for match in matches]
+            suspect = any(
+                SUSPECT_ROMAN.fullmatch(match.group(2).strip())
+                and match.group(2).strip().lower() not in ("i", "ii", "iii", "iv", "v")
+                and not (
+                    match.group(2).strip().isdecimal()
+                    and STATUTE_PREFIX.search(text[:match.start()])
+                    and STATUTE_SUFFIX.search(text[match.end():])
+                )
+                for match in matches
+            )
+            if suspect and (len(matches) != len(groups) or not any(groups)):
+                notes.append({"code": "roman_verification_inconclusive", "field": region.field,
+                              "bbox_px": line["canvas_bbox_px"], "text": line["text"],
+                              "matches": match_texts, "visual_groups": groups})
 
     rule = None
     if options.retry_policy == "baseline" and baseline_trigger:
@@ -258,7 +279,7 @@ def local_retry(item, region, images, offsets, seams, scale, request):
              "crop_px": box, "scale": 2, "padding_px": 12, "initial_text": item.initial["text"], "result": result}
     if item.glyphs:
         retry["visual_roman_groups"] = item.glyphs
-        candidate, _ = verify_roman_text(candidate, item.glyphs, leading_only=not region.field.startswith("test_answer_"))
+        candidate, _ = verify_roman_text(candidate, item.glyphs, leading_only=False)
     first, second = normalized(line["text"]), normalized(candidate)
     note = None
     if first == second:
@@ -308,7 +329,7 @@ def extract_fields(layout, documents, images, offsets, overlap_seams, canvas, sc
             lines = content
         gaps = row_gaps(lines, region, gray, scale)
         lines = without_translation(lines, region.field, region_notes) + gaps
-        items = [prepare_line(line, region, gray, scale, options) for line in lines]
+        items = [prepare_line(line, region, gray, scale, options, region_notes) for line in lines]
         prepared.append((region, region_notes, items))
         low_confidence.extend(item for item in items if item.rule == "low_confidence")
 
@@ -363,8 +384,9 @@ def run_ocr(mode, frames, joined, layout, scale, request, options=OCROptions()):
         offsets = joined.offsets if joined is not None else [0] * len(frames)
         seams = joined.seams if joined is not None else None
         sources = [str(frame.path) for frame in frames]
+    ocr_images = [image.convert("L") for image in images] if options.ocr_input_mode == "grayscale" else images
     documents = [{"source": source, "canvas_top_px": offset if joined is not None else None,
-                  **recognize_pixels(image, request, source)} for image, offset, source in zip(images, offsets, sources)]
+                  **recognize_pixels(image, request, source)} for image, offset, source in zip(ocr_images, offsets, sources)]
     if layout is None:
         record, notes, retries, selections = empty_record(), [], [], {}
     else:
@@ -427,10 +449,9 @@ def process_question(group, hints, settings, templates, scale, request, compare,
                    "seams_px": joined.seams, "matches": joined.matches} if joined is not None else None,
         "notes": notes, "preprocess_ms": preprocess_ms, "elapsed_ms": elapsed(started), "modes": modes,
     }
-    if options != OCROptions():
-        metadata["ocr_options"] = {"retry_policy": options.retry_policy, "retry_confidence": options.retry_confidence,
-                                   "retry_budget": options.retry_budget, "filter_stat_badges": options.filter_stat_badges,
-                                   "primary_path": options.primary_path}
+    metadata["ocr_options"] = {"retry_policy": options.retry_policy, "retry_confidence": options.retry_confidence,
+                               "retry_budget": options.retry_budget, "filter_stat_badges": options.filter_stat_badges,
+                               "primary_path": options.primary_path, "ocr_input_mode": options.ocr_input_mode}
     return record, metadata
 
 
@@ -515,17 +536,20 @@ def main():
     parser.add_argument("--compare", action="store_true", help="同时运行逐图 OCR 对照")
     parser.add_argument("--capture-log", type=Path, default=ROOT / "logs" / "estate_scraper.log")
     parser.add_argument("--pixel-scale", type=int, default=2, choices=(1, 2, 3))
-    parser.add_argument("--retry-policy", choices=("baseline", "off", "selective"), default="baseline")
+    parser.add_argument("--retry-policy", choices=("baseline", "off", "selective"), default="off")
     parser.add_argument("--retry-confidence", type=float, default=0.60, help="选择性复识的置信度阈值")
     parser.add_argument("--retry-budget", type=int, default=2, help="每题每路径仅低置信度复识的上限")
-    parser.add_argument("--ocr-path", choices=("stitched", "per_image"), default="stitched",
+    parser.add_argument("--ocr-path", choices=("stitched", "per_image"), default="per_image",
                         help="正式结果采用的识别路径")
-    parser.add_argument("--filter-stat-badges", action="store_true", help="根据徽标图像位置移除右上角统计")
+    parser.add_argument("--filter-stat-badges", action=argparse.BooleanOptionalAction, default=True,
+                        help="根据徽标图像位置移除右上角统计（可用 --no-filter-stat-badges 关闭）")
+    parser.add_argument("--ocr-input-mode", choices=("color", "grayscale"), default="color",
+                        help="传入 Apple Vision 的图像色彩模式；答案/版面/徽标/罗马数字校验始终使用原图")
     args = parser.parse_args()
     if not 0 <= args.retry_confidence <= 1 or args.retry_budget < 0:
         parser.error("置信度阈值应在 0 至 1 之间，复识上限应为非负整数。")
     options = OCROptions(args.retry_policy, args.retry_confidence, args.retry_budget,
-                         args.filter_stat_badges, args.ocr_path)
+                         args.filter_stat_badges, args.ocr_path, args.ocr_input_mode)
     groups = select_groups(args, parser)
     output = args.output.resolve()
     if output.exists() or any(output.is_relative_to(group.parent) for group in groups):
