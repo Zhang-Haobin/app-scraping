@@ -108,7 +108,7 @@ def ink_image(image, scale):
     return gray[:, 32 * scale:-48 * scale] < 155
 
 
-def verify_shift(before, after, estimate, scale):
+def verify_shift(before, after, estimate, scale, *, corroborated=False):
     height = before.shape[0]
     scores = []
     for offset in range(max(1, estimate - 2 * scale), min(round(height * 0.70) + scale, estimate + 2 * scale) + 1):
@@ -118,16 +118,26 @@ def verify_shift(before, after, estimate, scale):
             score = 2 * np.count_nonzero(left & right) / support
             scores.append((score, offset))
     scores.sort(reverse=True)
-    if scores and scores[0][0] >= 0.88:
-        if len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.025:
-            return scores[0]
-    return None
+    if not scores or scores[0][0] < (0.85 if corroborated else 0.88):
+        return None
+    if len(scores) > 1 and scores[0][0] - scores[1][0] < (0.05 if corroborated else 0.025):
+        return None
+    if corroborated:
+        offset = scores[0][1]
+        bands = []
+        for left, right in zip(np.array_split(before[offset:], 4), np.array_split(after[:height - offset], 4)):
+            support = np.count_nonzero(left) + np.count_nonzero(right)
+            bands.append(2 * np.count_nonzero(left & right) / support if support >= 40 * scale else 0)
+        if min(bands) < 0.78 or sum(score >= 0.86 for score in bands) < 3:
+            return None
+    return scores[0]
 
 
-def frame_shift(first, second, scale, hint):
+def frame_shift(first, second, scale, hint, *, recovery=False):
     before, after = ink_image(first, scale), ink_image(second, scale)
+    logged = round((1 - hint) * first.height) if hint is not None else None
     if hint is not None:
-        match = verify_shift(before, after, round((1 - hint) * first.height), scale)
+        match = verify_shift(before, after, logged, scale)
         if match is not None:
             return (*match, "capture_log")
     estimate = scroll_displacement(ImageView(first, scale), ImageView(second, scale))
@@ -135,6 +145,10 @@ def frame_shift(first, second, scale, hint):
         match = verify_shift(before, after, estimate * scale, scale)
         if match is not None:
             return (*match, "opencv")
+        if recovery and logged is not None and abs(estimate * scale - logged) <= 2 * scale:
+            match = verify_shift(before, after, logged, scale, corroborated=True)
+            if match is not None and abs(match[1] - estimate * scale) <= 2 * scale:
+                return (*match, "corroborated_overlap")
     raise LayoutError("原图没有通过正向位移及重叠验证。")
 
 
@@ -148,7 +162,7 @@ def choose_seam(first, second, shift, scale):
                key=lambda y: (np.sum(rows[y - 2:y + 3]), abs(y - middle)))
 
 
-def stitch(frames, scale, hints=()):
+def stitch(frames, scale, hints=(), *, recovery=False):
     images = [frame.image for frame in frames]
     first = images[0]
     if len(images) == 1:
@@ -160,7 +174,7 @@ def stitch(frames, scale, hints=()):
     for index, (previous, current) in enumerate(zip(images, images[1:])):
         hint = hints[index] if len(hints) == len(images) - 1 else None
         try:
-            score, shift, method = frame_shift(previous, current, scale, hint)
+            score, shift, method = frame_shift(previous, current, scale, hint, recovery=recovery)
         except LayoutError as error:
             raise LayoutError(f"{frames[index].path.name} → {frames[index + 1].path.name}。{error}") from error
         offsets.append(offsets[-1] + shift)
@@ -274,6 +288,88 @@ def percentage_badge_box(rgb, region, scale):
             fboxes.append((start + int(xs.min()), top + int(ys.min()),
                            start + int(xs.max()) + 1, top + int(ys.max()) + 1))
     return fboxes[0] if len(fboxes) == 1 else None
+
+
+def option_ui_masks(canvas, regions, scale, *, recovery=False):
+    """Describe card controls in stitched coordinates, using the original card fill."""
+    rgb = np.asarray(canvas.convert("RGB"))
+    masks = []
+    for region in regions:
+        if not region.field.startswith("test_answer_"):
+            continue
+        left, top, right, bottom = region.box
+        middle = (top + bottom) // 2
+        cx = left - 9 * scale
+        body = rgb[top:bottom, left + 6 * scale:right - 14 * scale]
+        ink = np.max(body, axis=2) < 135
+        columns = np.flatnonzero(ink.any(axis=0))
+        width = int(columns[-1] - columns[0] + 1) if len(columns) else 0
+        # Wide text generally has its own Vision observation. At the other
+        # extreme a one-token option can lose its observation without the UI cue.
+        mask_letter = 34 * scale <= width <= 150 * scale
+        # The right-side controls can be mistaken for another row in tall cards,
+        # or be merged into a line whose text reaches their column.
+        mask_right = (recovery or bottom - top > 48 * scale
+                      or (len(columns) and left + 6 * scale + columns[-1] >= right - 46 * scale))
+        badge = percentage_badge_box(rgb, region, scale)
+        if badge is not None:
+            bx, _, br, bb = badge
+            if not np.any(np.max(rgb[bb - 2 * scale:bb, bx:br], axis=2) < 135):
+                badge = None
+        for x0, y0, x1, y1, kind in (
+            (cx - 13 * scale, middle - 13 * scale, left + 4 * scale, middle + 13 * scale, "circle")
+            if recovery else (0, 0, 0, 0, "circle"),
+            (cx - 6 * scale, middle - 7 * scale, cx + 6 * scale, middle + 7 * scale, "letter"),
+            (right - 29 * scale, max(middle - 10 * scale, badge[3] if badge else top),
+             right - 8 * scale, middle + 10 * scale, "tint"),
+            (right - 51 * scale, bottom - 17 * scale, right - 8 * scale, bottom + 3 * scale, "tint"),
+            (*badge, "badge") if badge else (0, 0, 0, 0, "badge"),
+        ):
+            if (x0 >= x1 or y0 >= y1 or (kind == "letter" and (recovery or not mask_letter))
+                    or (kind == "tint" and not mask_right)):
+                continue
+            # The first part of a card can have a darker vote fill. Sample by
+            # column so replacing controls keeps the fill boundary in place.
+            stripe = rgb[top + 4 * scale:bottom - 3 * scale, x0:x1]
+            fill = np.rint(np.percentile(stripe, 88, axis=0)).astype(np.uint8)
+            if kind == "letter":
+                # Keep the circle as a layout cue for short options. Cover just its glyph.
+                interior = rgb[middle - 3 * scale:middle + 3 * scale, cx - 9 * scale:cx - 7 * scale]
+                fill = np.broadcast_to(np.median(interior, axis=(0, 1)).astype(np.uint8), fill.shape)
+            masks.append(((x0, y0, x1, y1), fill, kind))
+    return masks
+
+
+def mask_option_ui(image, offset, masks):
+    """Map card controls to an OCR-only copy of the visible frame."""
+    if not masks:
+        return image
+    result = image.copy()
+    for (left, top, right, bottom), fill, kind in masks:
+        start, end = max(0, top - offset), min(image.height, bottom - offset)
+        if start >= end:
+            continue
+        box = (left, start, right, end)
+        patch = np.array(result.crop(box).convert("RGB"))
+        if kind == "tint":
+            # Neutral text can extend into this lane. Mask only pixels tinted
+            # beyond the card fill, including the red/green control edges.
+            tint = patch[..., 0].astype(np.int16) - patch[..., 1]
+            base_tint = fill[:, 0].astype(np.int16) - fill[:, 1]
+            patch[:] = np.where((np.abs(tint - base_tint) > 4)[..., None], fill, patch)
+        elif kind == "badge":
+            # Keep dark text and its antialiased edge wherever the badge overlaps it.
+            # Include the pixels just outside the badge when locating those strokes.
+            x0, y0 = max(0, left - 2), max(0, start - 2)
+            around = image.crop((x0, y0, min(image.width, right + 2), min(image.height, end + 2)))
+            ink = np.asarray(around.convert("L")) < 135
+            protected = cv2.dilate(ink.astype(np.uint8), np.ones((5, 5), dtype=np.uint8))
+            protected = protected[start - y0:end - y0, left - x0:right - x0]
+            patch[:] = np.where(protected[..., None], patch, fill)
+        else:
+            patch[:] = fill
+        result.paste(Image.fromarray(patch), box[:2])
+    return result
 
 
 def find_layout(image, scale, templates):

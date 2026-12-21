@@ -18,8 +18,9 @@ import numpy as np
 from PIL import Image, ImageOps
 import yaml
 
-from ocr_layout import (LayoutError, find_layout, load_screenshots, load_templates, percentage_badge_box,
-                        read_scroll_hints, roman_groups, stitch)
+from ocr_layout import (LayoutError, find_layout, load_screenshots, load_templates, mask_option_ui, option_ui_masks,
+                        percentage_badge_box, read_scroll_hints, roman_groups, stitch)
+from ocr_table import verify_currency_ranges
 from vision_ocr import LANGUAGES, make_request, recognize_pixels
 
 
@@ -50,6 +51,7 @@ class OCROptions:
     filter_stat_badges: bool = True
     primary_path: str = "per_image"
     ocr_input_mode: str = "color"
+    mask_option_ui: bool = True
 
 
 @dataclass
@@ -97,13 +99,16 @@ def joined_rows(lines, *, table=False):
 
     values = []
     for _, row in rows:
-        value, right = "", None
+        value, right, cell_end = "", None, False
         for line in sorted(row, key=lambda line: line["canvas_bbox_px"][0]):
             x, _, width, _ = line["canvas_bbox_px"]
-            if right is not None and x - right > 8:
-                value += "\t" if table and x - right >= 28 else " "
+            if right is not None and table and (cell_end or x - right >= 28):
+                value += "\t"
+            elif right is not None and x - right > 8:
+                value += " "
             value += line["text"].strip()
             right = x + width
+            cell_end = line.get("table_cell_end", False)
         if value:
             values.append(value)
     return "\n".join(values)
@@ -137,8 +142,39 @@ def inside_stat_badge(box, badge, scale):
         return False
     x, y, width, height = box
     left, top, right, bottom = badge
-    return (x >= left - scale and y >= top - scale and x + width <= right + scale and y + height <= bottom + scale
+    return (x >= left - scale and y >= top - scale and x + width <= right + scale and y + height <= bottom + 3 * scale
             and left <= x + width / 2 <= right and top <= y + height / 2 <= bottom)
+
+
+def option_ui_observation(line, region, rgb, badge, scale, notes):
+    box = line["canvas_bbox_px"]
+    x, y, w, h = map(round, box)
+    left, top, right, bottom = region.box
+    middle = (top + bottom) / 2
+    marker = right - 30 * scale <= x and x + w <= right - 6 * scale and abs(y + h / 2 - middle) <= 5 * scale
+    label = re.match(rf"^\s*{region.field[-1].upper()}\s+", line["text"])
+    prefix = label and x < left - 12 * scale and x + w > left + 15 * scale and abs(y + h / 2 - middle) <= 9 * scale
+    code = None
+    if inside_stat_badge(box, badge, scale):
+        code = "stat_badge_excluded"
+    elif marker or prefix:
+        end = min(x + w, left + 3 * scale) if prefix else x + w
+        red, green, blue = np.moveaxis(rgb[max(0, y):y + h, max(0, x):end].astype(np.int16), -1, 0)
+        colored = ((green - red > 45) & (green - blue > 10)) | ((red - green > 45) & (red - blue > 25))
+        if np.count_nonzero(colored) >= 25 * scale**2:
+            if prefix:
+                code = "option_badge_prefix_removed"
+            elif np.count_nonzero(np.maximum.reduce([red, green, blue]) < 140) < 4 * scale**2:
+                code = "option_mark_excluded"
+    if code is None:
+        return line
+    note = {"code": code, "field": region.field, "bbox_px": box, "text": line["text"]}
+    if code == "stat_badge_excluded":
+        note["badge_px"] = badge
+    notes.append(note)
+    if code == "option_badge_prefix_removed":
+        return {**line, "text": line["text"][label.end():], "reading": code}
+    return None
 
 
 def without_translation(lines, field, notes):
@@ -319,14 +355,8 @@ def extract_fields(layout, documents, images, offsets, overlap_seams, canvas, sc
         lines = [line for line in observations if belongs(line, region, scale, options.filter_stat_badges)]
         if options.filter_stat_badges and region.field.startswith("test_answer_"):
             badge = percentage_badge_box(rgb, region, scale)
-            content = []
-            for line in lines:
-                if inside_stat_badge(line["canvas_bbox_px"], badge, scale):
-                    region_notes.append({"code": "stat_badge_excluded", "field": region.field, "badge_px": badge,
-                                         "bbox_px": line["canvas_bbox_px"], "text": line["text"]})
-                else:
-                    content.append(line)
-            lines = content
+            lines = [content for line in lines
+                     if (content := option_ui_observation(line, region, rgb, badge, scale, region_notes)) is not None]
         gaps = row_gaps(lines, region, gray, scale)
         lines = without_translation(lines, region.field, region_notes) + gaps
         items = [prepare_line(line, region, gray, scale, options, region_notes) for line in lines]
@@ -369,12 +399,14 @@ def extract_fields(layout, documents, images, offsets, overlap_seams, canvas, sc
             selected.append(line)
         if not selected:
             notes.append({"code": "unreadable_field", "field": region.field, "bbox_px": region.box})
+        if region.field == "test_content":
+            selected = verify_currency_ranges(selected, gray, scale, notes)
         selections[region.field] = selected
         record[region.field] = joined_rows(selected, table=region.field == "test_content") or "□"
     return record, notes, retries, selections
 
 
-def run_ocr(mode, frames, joined, layout, scale, request, options=OCROptions()):
+def run_ocr(mode, frames, joined, layout, scale, request, options=OCROptions(), *, recovery=False):
     started = perf_counter()
     if mode == "stitched":
         images, offsets, seams = [joined.image], [0], [0, joined.image.height]
@@ -384,14 +416,16 @@ def run_ocr(mode, frames, joined, layout, scale, request, options=OCROptions()):
         offsets = joined.offsets if joined is not None else [0] * len(frames)
         seams = joined.seams if joined is not None else None
         sources = [str(frame.path) for frame in frames]
-    ocr_images = [image.convert("L") for image in images] if options.ocr_input_mode == "grayscale" else images
-    documents = [{"source": source, "canvas_top_px": offset if joined is not None else None,
-                  **recognize_pixels(image, request, source)} for image, offset, source in zip(ocr_images, offsets, sources)]
-    if layout is None:
-        record, notes, retries, selections = empty_record(), [], [], {}
-    else:
-        record, notes, retries, selections = extract_fields(layout, documents, images, offsets, seams,
-                                                            joined.image, scale, request, options)
+    masks = option_ui_masks(joined.image, layout.regions, scale, recovery=recovery) if options.mask_option_ui else []
+    documents = []
+    for image, offset, source in zip(images, offsets, sources):
+        ocr_image = mask_option_ui(image, offset, masks)
+        if options.ocr_input_mode == "grayscale":
+            ocr_image = ocr_image.convert("L")
+        documents.append({"source": source, "canvas_top_px": offset if joined is not None else None,
+                          **recognize_pixels(ocr_image, request, source)})
+    record, notes, retries, selections = extract_fields(layout, documents, images, offsets, seams,
+                                                        joined.image, scale, request, options)
     return {"record": record, "documents": documents, "notes": notes, "retries": retries, "selected_lines": selections,
             "initial_ocr_ms": round(sum(doc["elapsed_ms"] for doc in documents), 3),
             "retry_ocr_ms": round(sum(retry["result"]["elapsed_ms"] for retry in retries), 3),
@@ -401,6 +435,18 @@ def run_ocr(mode, frames, joined, layout, scale, request, options=OCROptions()):
 def screenshot_paths(group):
     return sorted(group.glob("*.png"), key=lambda path: (not path.stem.isdecimal(),
                   int(path.stem) if path.stem.isdecimal() else path.name))
+
+
+def missing_fields(record, layout):
+    option_fields = list(COLUMNS[2:6])
+    if any(region.field == "test_answer_e" for region in layout.regions):
+        option_fields.append("test_answer_e")
+    needed = ["test_content", *option_fields, "real_answer_description"]
+    missing = [field for field in needed if not (record[field] or "").strip("□ \n\r\t")]
+    answer = record["real_answer"]
+    if answer not in ("A", "B", "C", "D", "E") or f"test_answer_{answer.lower()}" not in option_fields:
+        missing.append("real_answer")
+    return missing
 
 
 def process_question(group, hints, settings, templates, scale, request, compare, index, options=OCROptions()):
@@ -428,30 +474,58 @@ def process_question(group, hints, settings, templates, scale, request, compare,
         except LayoutError as error:
             notes.append({"code": "layout_unconfirmed", "message": str(error)})
     preprocess_ms = elapsed(started)
-    modes = {}
-    requested = ["stitched"] if joined is not None and (compare or options.primary_path == "stitched") else []
-    if frames and (compare or joined is None or options.primary_path == "per_image"):
-        requested.append("per_image")
-    for mode in requested if index % 2 == 0 else reversed(requested):
+    modes, attempts = {}, {}
+    primary = options.primary_path
+    backup = "stitched" if primary == "per_image" else "per_image"
+
+    def attempt(mode, *, recovery=False):
+        if layout is None:
+            attempts[mode] = {"status": "layout_unconfirmed"}
+            return False
         try:
-            modes[mode] = run_ocr(mode, frames, joined, layout, scale, request, options)
+            modes[mode] = run_ocr(mode, frames, joined, layout, scale, request, options, recovery=recovery)
         except RuntimeError as error:
             notes.append({"code": "ocr_failed", "mode": mode, "message": str(error)})
-    preferred = modes.get(options.primary_path) or next(iter(modes.values()), {})
-    record = preferred.get("record", empty_record())
+            attempts[mode] = {"status": "ocr_failed", "message": str(error)}
+            return False
+        missing = missing_fields(modes[mode]["record"], layout)
+        attempts[mode] = {"status": "incomplete" if missing else "complete", "missing_fields": missing}
+        return not missing
+
+    if compare and index % 2 == 0 and layout is not None:
+        attempt(backup)
+    preferred = primary if attempt(primary) else None
+    fallback_attempted = preferred is None and bool(frames)
+    recovery = fallback_attempted and joined is None
+    if recovery:
+        recovery_started = perf_counter()
+        try:
+            joined = stitch(frames, scale, hints, recovery=True)
+            layout = find_layout(joined.image, scale, templates)
+        except LayoutError as error:
+            notes.append({"code": "recovery_layout_failed", "message": str(error)})
+        preprocess_ms = round(preprocess_ms + elapsed(recovery_started), 3)
+    if (fallback_attempted or compare) and backup not in attempts:
+        attempt(backup, recovery=recovery)
+    if fallback_attempted and attempts[backup]["status"] == "complete":
+        preferred = backup
+    record = modes[preferred]["record"] if preferred else empty_record()
     crops = {frame.path: frame.crop for frame in frames}
     metadata = {
         "question": key, "source_capture_metadata": source_metadata,
         "screenshots": [{"path": str(path), "crop_px": crops.get(path)} for path in paths],
         "regions_px": {region.field: region.box for region in layout.regions} if layout else {},
         "layout_answer": layout.answer if layout else None,
+        "status": "complete" if preferred else "exception", "selected_mode": preferred,
+        "fallback_attempted": fallback_attempted, "attempts": attempts,
         "stitch": {"size_px": joined.image.size, "offsets_px": joined.offsets,
                    "seams_px": joined.seams, "matches": joined.matches} if joined is not None else None,
         "notes": notes, "preprocess_ms": preprocess_ms, "elapsed_ms": elapsed(started), "modes": modes,
     }
     metadata["ocr_options"] = {"retry_policy": options.retry_policy, "retry_confidence": options.retry_confidence,
                                "retry_budget": options.retry_budget, "filter_stat_badges": options.filter_stat_badges,
-                               "primary_path": options.primary_path, "ocr_input_mode": options.ocr_input_mode}
+                               "primary_path": options.primary_path, "ocr_input_mode": options.ocr_input_mode,
+                               "mask_option_ui": options.mask_option_ui}
     return record, metadata
 
 
@@ -483,18 +557,80 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def write_outputs(directory, records, schema, request):
-    issues = cp950_issues(records)
-    csv_name, encoding = ("questions.utf8.csv", "utf-8-sig") if issues else ("questions.csv", "cp950")
-    rows = [record for record, _ in records]
-    with (directory / csv_name).open("w", encoding=encoding, newline="") as file:
+def load_cp950_review(path):
+    if path is None:
+        return []
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    required = ("question", "field", "observed", "source", "replacement", "screenshot", "evidence")
+    if not isinstance(entries, list):
+        raise ValueError("CP950 核验文件须为 JSON 数组。")
+    for entry in entries:
+        if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) and entry[key] for key in required):
+            raise ValueError(f"CP950 核验记录缺少必需字段 {required}。")
+        source, replacement = entry["source"], entry["replacement"]
+        if (entry["field"] not in CORE or len(source) != 1 or len(replacement) != 1
+                or entry["observed"].count(source) != 1
+                or replacement.encode("cp950").decode("cp950") != replacement):
+            raise ValueError("CP950 核验记录须指定一处字符和可无损编码的替代字符。")
+    return entries
+
+
+def apply_cp950_review(records, issues, review):
+    rows = {meta["question"]: (record.copy(), meta) for record, meta in records}
+    conversions = []
+    seen = set()
+    for entry in review:
+        question, field, fragment, source, replacement = (
+            entry[key] for key in ("question", "field", "observed", "source", "replacement"))
+        if question not in rows:
+            continue
+        row, meta = rows[question]
+        value = row[field] or ""
+        if value.count(fragment) != 1 or not any(
+            Path(image["path"]).name == entry["screenshot"] for image in meta["screenshots"]
+        ):
+            continue
+        index = value.index(fragment) + fragment.index(source)
+        identity = (question, field, index)
+        if identity in seen or not any(
+            (issue["question"], issue["field"], issue["index"], issue["character"]) == (*identity, source)
+            for issue in issues
+        ):
+            continue
+        row[field] = value[:index] + replacement + value[index + 1:]
+        seen.add(identity)
+        conversions.append({**entry, "index": index})
+    return list(rows.values()), conversions
+
+
+def write_csv(path, rows, schema, encoding):
+    with path.open("w", encoding=encoding, newline="") as file:
         writer = csv.DictWriter(file, fieldnames=schema, lineterminator="\r\n")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def write_outputs(directory, records, schema, request, cp950_review=()):
+    complete = [(record, meta) for record, meta in records if meta["status"] == "complete"]
+    exceptions = [{key: meta[key] for key in ("question", "screenshots", "attempts", "notes")}
+                  for _, meta in records if meta["status"] == "exception"]
+    issues = cp950_issues(complete)
+    cp950_records, conversions = apply_cp950_review(complete, issues, cp950_review)
+    unresolved = cp950_issues(cp950_records)
+    rows = [record for record, _ in complete]
+    write_csv(directory / "questions.utf8.csv", rows, schema, "utf-8-sig")
+    csv_name, encoding = "questions.utf8.csv", "utf-8-sig"
+    if not unresolved:
+        csv_name, encoding = "questions.csv", "cp950"
+        write_csv(directory / csv_name, [row for row, _ in cp950_records], schema, encoding)
     write_json(directory / "questions.json", rows)
+    write_json(directory / "exceptions.json", exceptions)
     write_json(directory / "metadata.json", {"engine": "Apple Vision Accurate", "revision": int(request.revision()),
                "languages": LANGUAGES, "csv_file": csv_name, "csv_encoding": encoding, "cp950_issues": issues,
-               "questions": [meta["question"] for _, meta in records]})
+               "utf8_csv_file": "questions.utf8.csv", "cp950_conversions": conversions, "cp950_unresolved": unresolved,
+               "processed_count": len(records), "valid_count": len(complete), "exception_count": len(exceptions),
+               "fallback_count": sum(meta["fallback_attempted"] for _, meta in records),
+               "questions": [meta["question"] for _, meta in complete]})
     with (directory / "raw-ocr.txt").open("w", encoding="utf-8") as raw:
         for record, metadata in records:
             key = metadata["question"]
@@ -503,7 +639,7 @@ def write_outputs(directory, records, schema, request):
             for mode, result in metadata["modes"].items():
                 for document in result["documents"]:
                     raw.write(f"===== {key} / {mode} / {document['source']} =====\n{document['text']}\n\n")
-    return csv_name, len(issues)
+    return csv_name, len(unresolved), len(complete)
 
 
 def select_groups(args, parser):
@@ -534,6 +670,7 @@ def main():
     parser.add_argument("--questions", type=int, nargs="+", help="指定采集序号，省略则处理此批次全部目录")
     parser.add_argument("--output", type=Path, required=True, help="新建的输出目录")
     parser.add_argument("--compare", action="store_true", help="同时运行逐图 OCR 对照")
+    parser.add_argument("--cp950-review", type=Path, help="可选的原图核验记录，仅用于 CP950 CSV")
     parser.add_argument("--capture-log", type=Path, default=ROOT / "logs" / "estate_scraper.log")
     parser.add_argument("--pixel-scale", type=int, default=2, choices=(1, 2, 3))
     parser.add_argument("--retry-policy", choices=("baseline", "off", "selective"), default="off")
@@ -545,11 +682,13 @@ def main():
                         help="根据徽标图像位置移除右上角统计（可用 --no-filter-stat-badges 关闭）")
     parser.add_argument("--ocr-input-mode", choices=("color", "grayscale"), default="color",
                         help="传入 Apple Vision 的图像色彩模式；答案/版面/徽标/罗马数字校验始终使用原图")
+    parser.add_argument("--mask-option-ui", action=argparse.BooleanOptionalAction, default=True,
+                        help="仅在传入 Vision 的副本上遮罩选项圆标、对错图标和你的選擇标签")
     args = parser.parse_args()
     if not 0 <= args.retry_confidence <= 1 or args.retry_budget < 0:
         parser.error("置信度阈值应在 0 至 1 之间，复识上限应为非负整数。")
     options = OCROptions(args.retry_policy, args.retry_confidence, args.retry_budget,
-                         args.filter_stat_badges, args.ocr_path, args.ocr_input_mode)
+                         args.filter_stat_badges, args.ocr_path, args.ocr_input_mode, args.mask_option_ui)
     groups = select_groups(args, parser)
     output = args.output.resolve()
     if output.exists() or any(output.is_relative_to(group.parent) for group in groups):
@@ -561,6 +700,7 @@ def main():
         settings = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))["collection"]["trial"]
         templates = load_templates()
         request = make_request()
+        cp950_review = load_cp950_review(args.cp950_review)
         hints = {batch: read_scroll_hints(args.capture_log, batch) for batch in {g.parent.name for g in groups}}
         records = []
         for index, group in enumerate(groups):
@@ -569,16 +709,13 @@ def main():
                                                 request, args.compare, index, options)
             records.append((record, metadata))
             detail = ', '.join(f"{mode} {result['elapsed_ms']:.0f} ms" for mode, result in metadata["modes"].items())
-            print(f"{metadata['question']}  {detail or metadata['notes']}  答案 {record['real_answer'] or '待核对'}", flush=True)
-        if all(not meta["modes"] for _, meta in records) and any(
-            note["code"] == "ocr_failed" for _, meta in records for note in meta["notes"]
-        ):
-            raise RuntimeError("Apple Vision 未能识别任何输入。请在本机 Terminal 运行此离线命令。")
+            status = f"答案 {record['real_answer']}" if metadata["status"] == "complete" else "进入异常队列"
+            print(f"{metadata['question']}  {detail or metadata['notes']}  {status}", flush=True)
 
         output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=output.parent, prefix=f".{output.name}-") as subdir:
             stage = Path(subdir)
-            csv_name, incompatible = write_outputs(stage, records, schema, request)
+            csv_name, incompatible, valid = write_outputs(stage, records, schema, request, cp950_review)
             stage.rename(output)
     except (OSError, ValueError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
@@ -586,8 +723,8 @@ def main():
 
     if incompatible:
         print(f"有 {incompatible} 处字符无法编码为 CP950。已输出完整 {csv_name}，字符位置见 metadata.json。")
-    print(f"共保存 {len(records)} 题。{output}")
-    return 0
+    print(f"有效 {valid} 题，异常 {len(records) - valid} 题。{output}")
+    return 0 if valid else 1
 
 
 if __name__ == "__main__":
