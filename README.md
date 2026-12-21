@@ -62,9 +62,27 @@ python3 -m venv .venv
   --questions 8 16 23 34 37 45 49 60 77 83 --compare --output analysis/ocr-run
 ```
 
-输出目录包含汇总 `questions.json`、逐题 `questions/`、`raw-ocr.txt` 和逐题 `metadata/`。题库 JSON 和 CSV 使用 `大牌題庫.csv` 的 15 列。所有字段均可按 CP950 原样编码时生成 `questions.csv`。遇到无法无损编码的字符时生成 `questions.utf8.csv`，并在 `metadata.json` 记录具体题目、字段和字符。缺少的选项和无法验证的答案在 JSON 中为 `null`，CSV 对应单元格留空。
+输出目录包含汇总 `questions.json`、逐题 `questions/`、`raw-ocr.txt` 和逐题 `metadata/`。题库 JSON 和 CSV 使用 `大牌題庫.csv` 的 15 列。`questions.utf8.csv` 始终保留 Unicode 全文。所有字符可按 CP950 编码，或按 `--cp950-review` 核验转换后可编码时，同时生成 `questions.csv`。编码异常和转换位置见 `metadata.json`。缺少的可选项在 JSON 中为 `null`，CSV 对应单元格留空。
 
-拼接用保存帧的日志重叠率给出候选位移，并以原图验证。验证失败时，元数据记录异常并保留各图 OCR 供核对。文件夹中只写入结果 JSON、CSV 和文本。用 `ocr_review.py --help` 可以查看两种路径的复测命令。
+拼接根据采集 metadata 中的重叠率估计位移，并以原图验证。旧批次继续读取日志。结构提取失败时尝试备用路径，仍无法提取的题进入 `exceptions.json`。用 `ocr_review.py --help` 可以查看两种路径的复测命令。
+
+## 边采集边 OCR
+
+在本机 Terminal 打开练习题后运行。主线程继续采集，单个后台 Worker 识别已完整保存的题目。
+
+```bash
+.venv/bin/python estate_scraper.py collect --count 30 --with-ocr --ocr-output analysis/live-pipeline-30
+```
+
+采集仍写入 `captures/trial-*`，并在每题完整保存后提交 `metadata.json`。流水线目录的 `items/` 保存逐题结果，`latest.json` 指向最新汇总，`metrics/` 记录每次运行的耗时、题号 Vision、全文 OCR、进程 CPU、峰值内存、可用空间和队列深度。默认保留 512 MiB 磁盘余量，进程峰值内存达到 2 GiB 时停止提交新题。实机阈值可通过配置的 `pipeline.min_free_mib` 和 `pipeline.max_rss_mib` 调整。
+
+中断后，可在 Terminal 用原流水线目录和对应截图批次续跑 OCR。已经提交的题目结果直接进入汇总，重复的任务会被跳过。
+
+```bash
+.venv/bin/python pipeline.py --captures "captures/原批次目录名" --output analysis/live-pipeline-30
+```
+
+这是离线 OCR 续跑。若还需采集，先在 App 手动确认起点，再运行新的 `collect` 批次。独立采集使用原命令 `.venv/bin/python estate_scraper.py collect --count 30`，完成后可运行 `question_ocr.py`。正式汇总一直生成 UTF-8 CSV；在所有字符可编码、或已用 `--cp950-review` 核验转换时，同时生成 CP950 CSV。
 
 ## 单独验证滚动
 

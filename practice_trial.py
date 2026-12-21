@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from io import BytesIO
-import json
 import logging
 from pathlib import Path
 from random import uniform
@@ -15,6 +14,8 @@ from Foundation import NSData, NSDictionary
 from PIL import Image
 import Quartz
 import Vision
+
+from atomic_files import atomic_json
 
 
 LOG = logging.getLogger("estate_scraper")
@@ -90,7 +91,7 @@ class Frame:
         if self.bottom - self.top < 200 or self.width - 2 * self.left < 240:
             raise RuntimeError("练习窗口可视区域过小。")
 
-    def counter(self):
+    def counter(self, timings=None):
         box = (self.right - 92, self.top + 43, self.right - 5, self.top + 74)
         coordinates = tuple(round(value * scale) for value, scale in zip(box, (self.sx, self.sy, self.sx, self.sy)))
         crop = self.original.crop(coordinates)
@@ -105,7 +106,12 @@ class Frame:
         request.setRecognitionLanguages_(["en-US"])
         request.setUsesLanguageCorrection_(False)
         handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(image, NSDictionary.dictionary())
-        ok, error = handler.performRequests_error_([request], None)
+        start_vision = time.monotonic()
+        try:
+            ok, error = handler.performRequests_error_([request], None)
+        finally:
+            if timings is not None:
+                timings["capture_vision_ms"] = round((time.monotonic() - start_vision) * 1000, 3)
         if not ok:
             message = error.localizedDescription() if error is not None else "Vision 未返回题号识别结果"
             raise RuntimeError(f"题号区域识别失败。{message}。")
@@ -248,12 +254,16 @@ def capture_frame(practice, path, settings, templates=None):
     return Frame(path, window, settings, templates or {})
 
 
-def read_optional_counter(frame):
+def read_optional_counter(frame, timings=None):
+    started = time.monotonic()
     try:
-        return frame.counter()
+        return frame.counter(timings)
     except Exception as exc:
         LOG.warning("原始题号 OCR 失败。%s", exc)
         return None
+    finally:
+        if timings is not None:
+            timings["capture_counter_ms"] = round((time.monotonic() - started) * 1000, 3)
 
 
 def wait_for_probe(deadline, interval=FRAME_POLL_DELAY):
@@ -507,10 +517,11 @@ class Trial:
         saved_frame = current
         explanation = Explanation()
         index = 1
+        supplements = []
         pending = self.scratch.with_name("previous-probe.png")
         self.publish(folder, index)
         if explanation.complete(current, offset):
-            return current, index
+            return current, index, supplements
 
         while True:
             if offset > saved_offset:
@@ -532,8 +543,9 @@ class Trial:
                 # Retain the last verified probe if a wheel event moved farther than requested.
                 index += 1
                 self.publish(folder, index, pending)
-                LOG.info("采集序号 %d 补图重叠 %.1f%%", sequence,
-                         100 * overlap_fraction(saved_frame, current, offset - saved_offset))
+                retained_overlap = overlap_fraction(saved_frame, current, offset - saved_offset)
+                supplements.append({"shift_points": offset - saved_offset, "overlap": retained_overlap})
+                LOG.info("采集序号 %d 补图重叠 %.1f%%", sequence, 100 * retained_overlap)
                 saved_frame = current
                 saved_offset = offset
                 desired, _ = self.scroll_plan(saved_frame)
@@ -548,15 +560,16 @@ class Trial:
             if complete or offset - saved_offset >= desired * 0.9:
                 index += 1
                 self.publish(folder, index)
-                LOG.info("采集序号 %d 补图重叠 %.1f%%", sequence,
-                         100 * overlap_fraction(saved_frame, current, offset - saved_offset))
+                saved_overlap = overlap_fraction(saved_frame, current, offset - saved_offset)
+                supplements.append({"shift_points": offset - saved_offset, "overlap": saved_overlap})
+                LOG.info("采集序号 %d 补图重叠 %.1f%%", sequence, 100 * saved_overlap)
                 saved_frame = current
                 saved_offset = offset
             if complete:
-                return current, index
+                return current, index, supplements
 
 
-def collect_trial(practice, settings, run, first_question, count):
+def collect_trial(practice, settings, run, first_question, count, *, on_ready=None, check=None):
     started = time.monotonic()
     completed = 0
     sequence = 0
@@ -569,9 +582,12 @@ def collect_trial(practice, settings, run, first_question, count):
             trial = Trial(practice, settings, Path(tmp))
             frame, content = trial.starting_frame()
             for sequence in range(1, count + 1):
+                if check is not None:
+                    check()
                 folder = run / f"question-{sequence:0{padding}d}"
                 start_question = time.monotonic()
-                counter = read_optional_counter(frame)
+                timings = {}
+                counter = read_optional_counter(frame, timings)
                 if counter is not None:
                     if sequence == 1 and first_question is not None and counter[0] != first_question:
                         LOG.warning("起始题号提示为 %d，实际 OCR 为 %d / %d。", first_question, *counter)
@@ -581,14 +597,23 @@ def collect_trial(practice, settings, run, first_question, count):
                             LOG.warning("原始题号或总题数异常。采集序号 %d 读到 %d / %d，序号 %d 读到 %d / %d。",
                                         last_sequence, last_number, last_total, sequence, *counter)
                     last_reading = (sequence, *counter)
-                frame, images = trial.save_question(frame, content, sequence, folder)
+                frame, images, supplements = trial.save_question(frame, content, sequence, folder)
                 number, total = counter if counter is not None else (None, None)
-                metadata = {"sequence": sequence, "original_question_number": number, "original_total_questions": total}
-                (folder / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+                metadata = {
+                    "capture_complete": True, "sequence": sequence, "original_question_number": number,
+                    "original_total_questions": total, "screenshots": [f"{i:02d}.png" for i in range(1, images + 1)],
+                    "scroll_pairs": supplements, "pixel_scale": round(frame.sx, 4), **timings,
+                    "capture_ms": round((time.monotonic() - start_question) * 1000, 3),
+                }
+                atomic_json(folder / "metadata.json", metadata)
                 completed += 1
                 LOG.info("采集序号 %d 完整保存 %d 张截图，耗时 %.2f 秒",
                          sequence, images, time.monotonic() - start_question)
+                if on_ready is not None:
+                    on_ready(folder, metadata)
                 if completed < count:
+                    if check is not None:
+                        check()
                     point = frame.next_button()
                     if point is None:
                         raise RuntimeError("解析已完整保存，当前画面无法确认「下一題」按钮。")

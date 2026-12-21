@@ -89,6 +89,11 @@ def read_scroll_hints(log_path, batch):
     return hints
 
 
+def capture_overlap_hints(metadata):
+    # Match the precision of the historical log hints used for alignment.
+    return tuple(float(f"{pair['overlap'] * 100:.1f}") / 100 for pair in metadata["scroll_pairs"])
+
+
 class ImageView(Frame):
     """Expose the collector's read-only visual helpers over a preprocessed image."""
 

@@ -118,7 +118,8 @@ class PracticeCapture:
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
 
-def collect_practice(config, config_dir, find_window, save_window_png, question_number=None, count=1):
+def collect_practice(config, config_dir, find_window, save_window_png, question_number=None, count=1, *,
+                     with_ocr=False, ocr_output=None, cp950_review=None):
     if type(count) is not int or count < 1:
         raise ValueError("--count 必须是正整数。")
     if question_number is not None and question_number < 1:
@@ -137,14 +138,31 @@ def collect_practice(config, config_dir, find_window, save_window_png, question_
     ):
         raise ValueError("collection.answer_wait_range_seconds 须为 null 或按升序填写两个非负秒数。")
 
-    app = config["app"]
-    app_pid = activate_practice_app(app, find_window, activation_timeout)
-    window = find_window(app)
-    practice = PracticeCapture(config, window, save_window_png, app_pid)
     root = config_dir / config["capture"]["directory"]
-    root.mkdir(parents=True, exist_ok=True)
-    prefix = datetime.now().strftime("trial-%Y%m%d-%H%M%S-")
-    run = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
     from practice_trial import collect_trial
 
-    collect_trial(practice, settings, run, question_number, count)
+    def create_run():
+        root.mkdir(parents=True, exist_ok=True)
+        prefix = datetime.now().strftime("trial-%Y%m%d-%H%M%S-")
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+
+    def capture(pipeline=None):
+        app = config["app"]
+        app_pid = activate_practice_app(app, find_window, activation_timeout)
+        window = find_window(app)
+        practice = PracticeCapture(config, window, save_window_png, app_pid)
+        run = pipeline.captures if pipeline else create_run()
+        collect_trial(practice, settings, run, question_number, count,
+                      on_ready=pipeline.submit if pipeline else None, check=pipeline.check if pipeline else None)
+
+    if with_ocr:
+        from pipeline import run_pipeline
+
+        limits = config.get("pipeline", {})
+        run = create_run()
+        output = ocr_output or config_dir / "analysis" / f"pipeline-{run.name}"
+        run_pipeline(run, output, settings["trial"], capture, live=True, cp950_review=cp950_review,
+                     scale=limits.get("pixel_scale", 2), reserve_mib=limits.get("min_free_mib", 512),
+                     max_rss_mib=limits.get("max_rss_mib", 2048), stall_seconds=limits.get("stall_seconds", 60))
+    else:
+        capture()

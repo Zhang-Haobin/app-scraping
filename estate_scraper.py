@@ -260,7 +260,12 @@ def main():
     collect = commands.add_parser("collect", help="从当前练习题开始连续采集指定题数")
     collect.add_argument("--question", type=int, help="可选的原始起始题号提示，OCR 不符时记录日志")
     collect.add_argument("--count", type=positive_int, default=1, help="采集题数，默认 1")
+    collect.add_argument("--with-ocr", action="store_true", help="采集期间启动单个后台 OCR Worker")
+    collect.add_argument("--ocr-output", type=Path, help="流水线状态和导出目录")
+    collect.add_argument("--cp950-review", type=Path, help="仅用于流水线 CP950 导出的核验记录")
     args = parser.parse_args()
+    if args.command == "collect" and (args.ocr_output or args.cp950_review) and not args.with_ocr:
+        parser.error("--ocr-output 和 --cp950-review 须与 --with-ocr 搭配。")
 
     try:
         log_dir = PROJECT_DIR / "logs"
@@ -298,7 +303,8 @@ def main():
                 else:
                     from practice_capture import collect_practice
 
-                    collect_practice(config, config_path.parent, find_window, save_window_png, args.question, args.count)
+                    collect_practice(config, config_path.parent, find_window, save_window_png, args.question, args.count,
+                                     with_ocr=args.with_ocr, ocr_output=args.ocr_output, cp950_review=args.cp950_review)
     except (KeyboardInterrupt, pyautogui.FailSafeException):
         LOG.warning("操作已停止。")
         return 130

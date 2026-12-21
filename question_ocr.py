@@ -18,8 +18,8 @@ import numpy as np
 from PIL import Image, ImageOps
 import yaml
 
-from ocr_layout import (LayoutError, find_layout, load_screenshots, load_templates, mask_option_ui, option_ui_masks,
-                        percentage_badge_box, read_scroll_hints, roman_groups, stitch)
+from ocr_layout import (LayoutError, capture_overlap_hints, find_layout, load_screenshots, load_templates,
+                        mask_option_ui, option_ui_masks, percentage_badge_box, read_scroll_hints, roman_groups, stitch)
 from ocr_table import verify_currency_ranges
 from vision_ocr import LANGUAGES, make_request, recognize_pixels
 
@@ -459,7 +459,9 @@ def process_question(group, hints, settings, templates, scale, request, compare,
         original = group / "metadata.json"
         if original.is_file():
             source_metadata = json.loads(original.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+            if source_metadata.get("capture_complete") is True:
+                hints = capture_overlap_hints(source_metadata)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         notes.append({"code": "capture_metadata_unreadable", "message": str(error)})
     try:
         frames = load_screenshots(paths, scale, settings)
@@ -610,7 +612,7 @@ def write_csv(path, rows, schema, encoding):
         writer.writerows(rows)
 
 
-def write_outputs(directory, records, schema, request, cp950_review=()):
+def write_outputs(directory, records, schema, revision, cp950_review=()):
     complete = [(record, meta) for record, meta in records if meta["status"] == "complete"]
     exceptions = [{key: meta[key] for key in ("question", "screenshots", "attempts", "notes")}
                   for _, meta in records if meta["status"] == "exception"]
@@ -625,7 +627,7 @@ def write_outputs(directory, records, schema, request, cp950_review=()):
         write_csv(directory / csv_name, [row for row, _ in cp950_records], schema, encoding)
     write_json(directory / "questions.json", rows)
     write_json(directory / "exceptions.json", exceptions)
-    write_json(directory / "metadata.json", {"engine": "Apple Vision Accurate", "revision": int(request.revision()),
+    write_json(directory / "metadata.json", {"engine": "Apple Vision Accurate", "revision": revision,
                "languages": LANGUAGES, "csv_file": csv_name, "csv_encoding": encoding, "cp950_issues": issues,
                "utf8_csv_file": "questions.utf8.csv", "cp950_conversions": conversions, "cp950_unresolved": unresolved,
                "processed_count": len(records), "valid_count": len(complete), "exception_count": len(exceptions),
@@ -715,7 +717,7 @@ def main():
         output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=output.parent, prefix=f".{output.name}-") as subdir:
             stage = Path(subdir)
-            csv_name, incompatible, valid = write_outputs(stage, records, schema, request, cp950_review)
+            csv_name, incompatible, valid = write_outputs(stage, records, schema, int(request.revision()), cp950_review)
             stage.rename(output)
     except (OSError, ValueError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
