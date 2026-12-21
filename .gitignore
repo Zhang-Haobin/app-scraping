@@ -1,0 +1,16 @@
+# Python & macOS 系统缓存
+__pycache__/
+*.pyc
+.DS_Store
+
+# 运行日志与大量截图
+logs/
+captures/
+
+# 原始题库与本地文档
+大牌題庫.csv
+Excel1.xlsx
+筆試題目提取自動化.docx
+
+# 实验输出大文件
+analysis/

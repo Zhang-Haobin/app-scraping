@@ -1,0 +1,35 @@
+app:
+  bundle_id: com.tenminquiz.eaqe
+  window_title: 10分鐘地產
+
+capture:
+  directory: captures
+  wait_seconds: 1
+  timeout_seconds: 15
+  # null 保存整窗。填写 [左, 上, 右, 下] 时，也保存这块区域。
+  # 坐标使用相对于窗口左上角的逻辑点，右边界和下边界不包含在区域内。
+  region: null
+
+calibration:
+  refresh_seconds: 0.1
+
+mouse_test:
+  # 主屏幕逻辑坐标
+  target: [500, 500]
+  duration_seconds: 2
+
+collection:
+  activation_timeout_seconds: 3
+  # 点击选项后的随机等待范围 [最短, 最长]，单位为秒。
+  # 设为 null 时使用下方的固定等待。
+  answer_wait_range_seconds: [0.1, 0.3]
+  answer_wait_seconds: 1
+  trial:
+    # 题目滚动区上方和下方的固定区域，单位为窗口内逻辑点。
+    header_height: 130
+    footer_height: 49
+    # adaptive 按有效视口计算位移，单次最多 400 逻辑点。legacy 使用旧的小步参数。
+    scroll_mode: legacy
+    scroll_overlap: 0.40
+    scroll_probe_fraction: 0.32
+    transition_timeout_seconds: 3

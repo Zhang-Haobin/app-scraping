@@ -1,0 +1,9 @@
+PyAutoGUI
+Pillow
+opencv-python
+numpy
+pyobjc-framework-Cocoa
+pyobjc-framework-Quartz
+pyobjc-framework-ScreenCaptureKit
+pyobjc-framework-Vision
+PyYAML
