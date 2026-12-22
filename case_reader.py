@@ -192,31 +192,37 @@ class CaseCapture:
         # A page directory can survive an interruption between publishing it and updating the manifest.
         for path in sorted(self.pages_root.glob("page-*")):
             try:
-                meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
-                page = meta["page"]
-                total = meta["total"]
-                if (type(page) is not int or path.name != f"page-{page:03d}"
-                        or meta["case_label"] != self.labels["case_label"]
-                        or footer_numbers(meta["footer"]["reading"]) != (page, total)):
-                    raise ValueError("案例或双语页码不匹配")
-                x, y, right, bottom = meta["paper_bbox_window_px"]
-                with Image.open(path / "window.png") as raw:
-                    if (list(raw.size) != meta["window_size_px"]
-                            or not (0 <= x < right <= raw.width and 0 <= y < bottom <= raw.height)):
-                        raise ValueError("整窗截图或裁切坐标不符")
-                    raw.verify()
-                with Image.open(path / "page.png") as crop:
-                    if (crop.size != (right - x, bottom - y) or list(crop.size) != meta["page_size_px"]
-                            or page_digest(crop) != meta["page_sha256"]):
-                        raise ValueError("裁切图片尺寸或内容校验失败")
-                self.confirm_total(total)
+                meta = self.recover_page(path)
+                self.confirm_total(meta["total"])
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise ValueError(f"已保存页无法核验 {path}。{error}") from error
-            self.pages[page] = meta
+            self.pages[meta["page"]] = meta
+
+    def recover_page(self, path):
+        meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
+        page, total = meta["page"], meta["total"]
+        if (type(page) is not int or path.name != f"page-{page:03d}"
+                or meta["case_label"] != self.labels["case_label"]
+                or footer_numbers(meta["footer"]["reading"]) != (page, total)):
+            raise ValueError("案例或双语页码不匹配")
+        x, y, right, bottom = meta["paper_bbox_window_px"]
+        with Image.open(path / "window.png") as raw:
+            if (list(raw.size) != meta["window_size_px"]
+                    or not (0 <= x < right <= raw.width and 0 <= y < bottom <= raw.height)):
+                raise ValueError("整窗截图或裁切坐标不符")
+            raw.verify()
+        with Image.open(path / "page.png") as crop:
+            if (crop.size != (right - x, bottom - y) or list(crop.size) != meta["page_size_px"]
+                    or page_digest(crop) != meta["page_sha256"]):
+                raise ValueError("裁切图片尺寸或内容校验失败")
+        return meta
 
     def update_manifest(self):
+        atomic_json(self.manifest, self.manifest_data())
+
+    def manifest_data(self):
         missing = self.missing
-        atomic_json(self.manifest, {
+        return {
             **self.labels, "status": "captured" if self.complete else "partial", "missing_pages": missing,
             "pages": [
                 {"page": page, "path": f"pages/page-{page:03d}", "page_size_px": meta["page_size_px"],
@@ -224,7 +230,7 @@ class CaseCapture:
                 for page, meta in sorted(self.pages.items())
             ],
             "pending_checks": ["case_identity_cross_check", "return_to_question_page"],
-        })
+        }
 
     def observe(self, source, viewport_top, scale, now, request):
         with Image.open(source) as window:

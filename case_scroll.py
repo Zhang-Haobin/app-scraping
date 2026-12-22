@@ -131,6 +131,7 @@ class View:
     gray: np.ndarray
     top: int
     scale: float
+    footer: int = 0
 
     @property
     def height(self):
@@ -138,7 +139,8 @@ class View:
 
     def content(self):
         width = self.gray.shape[1]
-        return self.gray[self.top:, round(width * 0.15):round(width * 0.85)]
+        bottom = self.gray.shape[0] - self.footer
+        return self.gray[self.top:bottom, round(width * 0.15):round(width * 0.85)]
 
 
 class LiveReader:
@@ -147,6 +149,7 @@ class LiveReader:
             raise RuntimeError("当前进程没有发送鼠标事件的权限。请在已授权的 Terminal 中运行自动模式。")
         self.app = config["app"]
         self.viewer_top = viewer_top
+        self.footer_height = config.get("collection", {}).get("trial", {}).get("footer_height", 0)
         self.timeout = config["capture"]["timeout_seconds"]
         self.source = source
         pid = activate_practice_app(self.app, find_window, 3)
@@ -162,9 +165,10 @@ class LiveReader:
         with Image.open(self.source) as image:
             scale = image.width / width
             top = round(self.viewer_top * scale)
+            footer = round(self.footer_height * scale)
             if abs(scale - image.height / height) > 0.02 or image.height - top < 160 * scale:
                 raise RuntimeError("PDF 阅读区尺寸或像素倍率无效。")
-            return View(np.asarray(image.convert("L")), top, scale)
+            return View(np.asarray(image.convert("L")), top, scale, footer=footer)
 
     def stable(self, previous=None):
         started = time.monotonic()
@@ -285,22 +289,28 @@ class Navigator:
             "missing_pages": self.session.missing, "max_refinements_per_page": MAX_REFINEMENTS,
         })
 
-    def inspect(self, source, view, request):
+    def inspect(self, source, view, request, first_check=None):
         with Image.open(source) as image:
             verified = list(self.session.identify(image, view.gray, view.top, view.scale, request))
             if verified and self.session.expected_pages is None:
                 self.session.confirm_total(verified[0].total)
-            while not self.session.complete:
+            if first_check is not None:
+                first = next((page for page in verified if page.number == 1), None)
+                if first is not None:
+                    first_check(image, first, request)
+                    first_check = None
+            while first_check is None and not self.session.complete:
                 target = (self.session.missing or [1])[0]
                 current = next((page for page in verified if page.number == target), None)
                 if current is None:
                     break
                 self.session.accept(source, image, current)
                 self.saved.append(current.number)
-            if verified and not self.session.complete:
-                target = self.session.missing[0]
+            if verified and (first_check is not None or not self.session.complete):
+                target = 1 if first_check is not None else self.session.missing[0]
                 nearby = min(verified, key=lambda page: abs(page.number - target))
                 self.anchor = (nearby.number, nearby.box[1] + self.position, nearby.box[3] + self.position)
+            return first_check
 
     def adjusted(self, requested, refining, goal, view):
         if refining:
@@ -353,7 +363,7 @@ class Navigator:
         finally:
             event["seconds"] = round(time.monotonic() - started, 3)
 
-    def run(self, config, viewer_top, paper_positions):
+    def run(self, config, viewer_top, paper_positions, *, first_check=None):
         self.run_directory.mkdir(parents=True)
         with TemporaryDirectory(prefix="case-navigate-") as temporary:
             before = Path(temporary) / "before.png"
@@ -362,11 +372,11 @@ class Navigator:
                 reader = LiveReader(config, viewer_top, source)
                 request = make_request()
                 view = reader.stable()
-                while not self.session.complete:
-                    self.inspect(source, view, request)
-                    if self.session.complete:
+                while first_check is not None or not self.session.complete:
+                    first_check = self.inspect(source, view, request, first_check)
+                    if first_check is None and self.session.complete:
                         break
-                    target = (self.session.missing or [1])[0]
+                    target = 1 if first_check is not None else (self.session.missing or [1])[0]
                     papers = paper_positions(view.gray, view.top, view.scale)
                     requested, refining, goal = plan_move(view, papers, self.anchor, self.position, target)
                     requested = self.adjusted(requested, refining, goal, view)
@@ -384,11 +394,11 @@ class Navigator:
                 self.report()
 
 
-def navigate(session, config, viewer_top, paper_positions, probe=None):
+def navigate(session, config, viewer_top, paper_positions, probe=None, *, first_check=None):
     # 140 logical points of drag moved the approved viewer by 120 logical points
     # in all six calibration trials. Each runtime move still measures the actual ratio.
     profile = select_profile(probe, "drag") if probe is not None else Profile("drag", 120 / 140)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     directory = session.directory / "navigation" / run_id
     LOG.info("PDF 自动采集采用实测方式 %s。诊断目录 %s", profile.method, directory)
-    Navigator(session, profile, directory).run(config, viewer_top, paper_positions)
+    Navigator(session, profile, directory).run(config, viewer_top, paper_positions, first_check=first_check)

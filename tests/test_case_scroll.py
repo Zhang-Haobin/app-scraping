@@ -6,6 +6,7 @@ import unittest
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from case_reader import Paper
 from case_scroll import Navigator, Profile, View, measure_shift, plan_move, select_profile
@@ -77,6 +78,21 @@ class CaseScrollTests(unittest.TestCase):
             self.assertEqual(len(events), 1)
             self.assertEqual(nav.moves[0]["status"], "failed")
             self.assertEqual(nav.moves[0]["verification_retries"], 0)
+
+    def test_stage_c_fixed_footer_excluded_measures_exact_shift(self):
+        evidence = Path(
+            "analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z/"
+            "repair-cache/case-1/navigation/20261222T062015.376828Z"
+        )
+        before_gray = np.asarray(Image.open(evidence / "before.png").convert("L"))
+        after_gray = np.asarray(Image.open(evidence / "view.png").convert("L"))
+        top, footer = 168 * 2, 49 * 2
+        self.assertIsNone(measure_shift(View(before_gray, top, 2).content(), View(after_gray, top, 2).content()))
+        self.assertEqual(
+            measure_shift(View(before_gray, top, 2, footer=footer).content(),
+                          View(after_gray, top, 2, footer=footer).content()),
+            434,
+        )
 
 
 if __name__ == "__main__":
