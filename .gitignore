@@ -14,3 +14,7 @@ Excel1.xlsx
 
 # 实验输出大文件
 analysis/
+
+# 统一流水线正式数据
+/data/
+/outputs/
