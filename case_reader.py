@@ -1,6 +1,7 @@
-"""Capture complete PDF pages while an operator scrolls the case viewer."""
+"""Capture verified PDF pages from the case viewer."""
 
 import argparse
+from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
 import json
@@ -16,6 +17,7 @@ import unicodedata
 import cv2
 import numpy as np
 from PIL import Image
+import pyautogui
 import yaml
 
 from atomic_files import atomic_json
@@ -34,8 +36,15 @@ STABLE_SECONDS = 0.5
 VIEWER_TOP_POINTS = 168
 
 
-def find_paper(gray, viewport_top, scale):
-    """Find white rectangles bordered on all four sides by the viewer's gray gutter."""
+@dataclass(frozen=True)
+class Paper:
+    box: tuple[int, int, int, int]
+    top_edge: bool
+    bottom_edge: bool
+
+
+def paper_positions(gray, viewport_top, scale):
+    """Find papers with verified side gutters, including papers cut by the viewport."""
     height, width = gray.shape
     margin = max(3, round(4 * scale))
     if not 0 <= viewport_top < height - 2 * margin:
@@ -46,29 +55,42 @@ def find_paper(gray, viewport_top, scale):
     kernel = np.ones((kernel_size, kernel_size), dtype=np.uint8)
     white = cv2.morphologyEx((viewport >= 249).astype(np.uint8), cv2.MORPH_CLOSE, kernel)
     contours, _ = cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    boxes = []
+    papers = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
         top = y + viewport_top
         right, bottom = x + w, top + h
-        if (w < 0.24 * width or h < 0.25 * height or not 0.52 <= w / h <= 2.05
-                or cv2.contourArea(contour) < 0.90 * w * h):
+        if w < 0.24 * width or h < max(4 * margin, 0.04 * len(viewport)) or cv2.contourArea(contour) < 0.90 * w * h:
             continue
-        if x < margin or y < margin or right + margin > width or bottom + margin > height:
+        if x < margin or right + margin > width:
             continue
         # Skip the shadow nearest the boundary by measuring the outer half of the gutter.
         offset = margin // 2
         side_y = slice(top + margin, bottom - margin)
         side_x = slice(x + margin, right - margin)
-        gutters = (
-            gray[side_y, x - margin:x - offset],
-            gray[side_y, right + offset:right + margin],
-            gray[top - margin:top - offset, side_x],
-            gray[bottom + offset:bottom + margin, side_x],
-        )
-        if all(np.mean((strip >= 185) & (strip <= 248)) >= 0.78 for strip in gutters):
-            boxes.append((x, top, right, bottom))
-    return sorted(boxes, key=lambda box: box[1])
+        if not (is_gutter(gray[side_y, x - margin:x - offset])
+                and is_gutter(gray[side_y, right + offset:right + margin])):
+            continue
+        top_edge = y >= margin and is_gutter(gray[top - margin:top - offset, side_x])
+        bottom_edge = bottom + margin <= height and is_gutter(gray[bottom + offset:bottom + margin, side_x])
+        # An unverified edge is usable for positioning only when it meets the viewport.
+        if (top_edge or y < margin) and (bottom_edge or bottom + margin > height):
+            papers.append(Paper((x, top, right, bottom), top_edge, bottom_edge))
+    return sorted(papers, key=lambda paper: paper.box[1])
+
+
+def is_gutter(strip):
+    return np.mean((strip >= 185) & (strip <= 248)) >= 0.78
+
+
+def find_paper(gray, viewport_top, scale):
+    """Find only complete papers with all four edges and a plausible page size."""
+    boxes = []
+    for paper in paper_positions(gray, viewport_top, scale):
+        x, y, right, bottom = paper.box
+        if paper.top_edge and paper.bottom_edge and bottom - y >= 0.25 * gray.shape[0] and 0.52 <= (right - x) / (bottom - y) <= 2.05:
+            boxes.append(paper.box)
+    return boxes
 
 
 def footer_numbers(reading):
@@ -96,6 +118,15 @@ def inspect_footer(page, request):
 def page_digest(page):
     # Include dimensions so identically sized pixel streams cannot hide a geometry change.
     return sha256(f"{page.width}x{page.height}:".encode() + page.tobytes()).hexdigest()
+
+
+@dataclass(frozen=True)
+class VerifiedPage:
+    number: int
+    total: int
+    box: tuple[int, int, int, int]
+    digest: str
+    footer: dict
 
 
 class StableView:
@@ -128,21 +159,34 @@ class CaseCapture:
         self.pages_root.mkdir(exist_ok=True)
         if self.manifest.exists():
             saved = json.loads(self.manifest.read_text(encoding="utf-8"))
-            if any(saved.get(key) != value for key, value in self.labels.items()):
+            if any(saved.get(key) != self.labels[key] for key in ("version", "case_label", "source")):
                 raise ValueError("此目录的案例标签、总页数或格式不符，请使用正确的案例目录。")
+            if saved.get("expected_pages") is not None:
+                self.confirm_total(saved["expected_pages"])
         self.pages = {}
         try:
             self.recover()
         except ValueError:
             self.update_manifest()
             raise
-        self.attempted = {meta["page_sha256"] for meta in self.pages.values()}
+        self.footers = {meta["page_sha256"]: meta["footer"] for meta in self.pages.values()}
         self.view = StableView()
         self.update_manifest()
 
     @property
     def missing(self):
+        if self.expected_pages is None:
+            return None
         return [page for page in range(1, self.expected_pages + 1) if page not in self.pages]
+
+    @property
+    def complete(self):
+        return self.missing == []
+
+    def confirm_total(self, total):
+        if type(total) is not int or total < 1 or (self.expected_pages is not None and total != self.expected_pages):
+            raise ValueError("双语页脚总页数与当前案例的校验值不符。")
+        self.expected_pages = self.labels["expected_pages"] = total
 
     def recover(self):
         # A page directory can survive an interruption between publishing it and updating the manifest.
@@ -150,9 +194,10 @@ class CaseCapture:
             try:
                 meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
                 page = meta["page"]
-                if (type(page) is not int or not 1 <= page <= self.expected_pages or path.name != f"page-{page:03d}"
-                        or meta["case_label"] != self.labels["case_label"] or meta["total"] != self.expected_pages
-                        or footer_numbers(meta["footer"]["reading"]) != (page, self.expected_pages)):
+                total = meta["total"]
+                if (type(page) is not int or path.name != f"page-{page:03d}"
+                        or meta["case_label"] != self.labels["case_label"]
+                        or footer_numbers(meta["footer"]["reading"]) != (page, total)):
                     raise ValueError("案例或双语页码不匹配")
                 x, y, right, bottom = meta["paper_bbox_window_px"]
                 with Image.open(path / "window.png") as raw:
@@ -164,6 +209,7 @@ class CaseCapture:
                     if (crop.size != (right - x, bottom - y) or list(crop.size) != meta["page_size_px"]
                             or page_digest(crop) != meta["page_sha256"]):
                         raise ValueError("裁切图片尺寸或内容校验失败")
+                self.confirm_total(total)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 raise ValueError(f"已保存页无法核验 {path}。{error}") from error
             self.pages[page] = meta
@@ -171,7 +217,7 @@ class CaseCapture:
     def update_manifest(self):
         missing = self.missing
         atomic_json(self.manifest, {
-            **self.labels, "status": "partial" if missing else "captured", "missing_pages": missing,
+            **self.labels, "status": "captured" if self.complete else "partial", "missing_pages": missing,
             "pages": [
                 {"page": page, "path": f"pages/page-{page:03d}", "page_size_px": meta["page_size_px"],
                  "orientation": meta["orientation"]}
@@ -185,23 +231,31 @@ class CaseCapture:
             gray = np.asarray(window.convert("L"))
             if viewport_top >= window.height or not self.view.ready(gray, viewport_top, now):
                 return
-            for box in find_paper(gray, viewport_top, scale):
-                page = window.crop(box)
-                digest = page_digest(page)
-                if digest in self.attempted:
-                    continue
-                self.attempted.add(digest)
+            for page in self.identify(window, gray, viewport_top, scale, request):
+                self.accept(source, window, page)
+
+    def identify(self, window, gray, viewport_top, scale, request):
+        for box in find_paper(gray, viewport_top, scale):
+            page = window.crop(box)
+            digest = page_digest(page)
+            if digest not in self.footers:
                 footer = inspect_footer(page, request)
-                numbers = footer_numbers(footer["reading"])
-                if numbers is None or numbers[1] != self.expected_pages:
-                    LOG.warning("纸边完整，但双语页码或总页数无法核验。%s",
-                                " ".join(footer["reading"]["text"].split()))
-                    continue
-                number, total = numbers
-                if number not in self.pages:
-                    self.publish(source, window.size, page, number, total, box, digest, footer)
-                    LOG.info("已采集 %d/%d，纸面 %d×%d px，缺页 %s",
-                             number, total, *page.size, self.missing)
+                self.footers[digest] = footer
+                if footer_numbers(footer["reading"]) is None:
+                    LOG.warning("纸边完整，但双语页码无法核验。%s", " ".join(footer["reading"]["text"].split()))
+            footer = self.footers[digest]
+            numbers = footer_numbers(footer["reading"])
+            if numbers is not None:
+                if self.expected_pages is not None and numbers[1] != self.expected_pages:
+                    raise ValueError(f"双语页脚显示 {numbers[1]} 页，校验值为 {self.expected_pages} 页。")
+                yield VerifiedPage(*numbers, box, digest, footer)
+
+    def accept(self, source, window, page):
+        self.confirm_total(page.total)
+        if page.number not in self.pages:
+            crop = window.crop(page.box)
+            self.publish(source, window.size, crop, page.number, page.total, page.box, page.digest, page.footer)
+            LOG.info("已采集 %d/%d，纸面 %d×%d px，缺页 %s", page.number, page.total, *crop.size, self.missing)
 
     def publish(self, source, window_size, page, number, total, box, digest, footer):
         destination = self.pages_root / f"page-{number:03d}"
@@ -228,7 +282,7 @@ def watch(session, config, viewport_top_points):
     # Reuse a scratch path. Only verified pages get permanent PNGs.
     with TemporaryDirectory(prefix="case-reader-") as directory:
         source = Path(directory) / "watch.png"
-        while session.missing:
+        while not session.complete:
             window = find_window(config["app"])
             if window != previous_window:
                 previous_window = window
@@ -237,19 +291,21 @@ def watch(session, config, viewport_top_points):
             with Image.open(source) as image:
                 scale = image.width / width
             session.observe(source, round(viewport_top_points * scale), scale, time.monotonic(), request)
-            if session.missing:
+            if not session.complete:
                 time.sleep(POLL_SECONDS)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="手动滚动个案 PDF 时采集经双语页码核验的整页截图。")
+    parser = argparse.ArgumentParser(description="采集经双语页码核验的个案 PDF 整页截图。")
     parser.add_argument("--case", required=True, help="操作者确认的案例名称")
-    parser.add_argument("--expected-pages", type=int, required=True)
+    parser.add_argument("--expected-pages", type=int, help="可选总页数校验值，默认从双语页脚读取")
     parser.add_argument("--output", required=True, type=Path, help="案例输出及恢复目录")
     parser.add_argument("--config", default=PROJECT_DIR / "config.yaml", type=Path)
     parser.add_argument("--viewer-top", type=float, default=VIEWER_TOP_POINTS, help="阅读区顶部的窗口内逻辑点")
+    parser.add_argument("--auto", action="store_true", help="按已验证的滚动方式自动定位。默认手动滚动")
+    parser.add_argument("--scroll-probe", type=Path, help="可选的实测拖动校准 JSON")
     args = parser.parse_args()
-    if (not args.case.strip() or args.expected_pages < 1 or not math.isfinite(args.viewer_top)
+    if (not args.case.strip() or (args.expected_pages is not None and args.expected_pages < 1) or not math.isfinite(args.viewer_top)
             or args.viewer_top < 0):
         parser.error("案例名不能为空，总页数须为正整数，阅读区顶部须为非负有限值。")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -264,11 +320,17 @@ def main():
             except BlockingIOError:
                 raise RuntimeError("已有 Case Reader 使用此目录。") from None
             session = CaseCapture(output, args.case.strip(), args.expected_pages)
-            if session.missing:
-                LOG.info("请在同一个案内手动滚动，每个完整页面停稳。缺页 %s", session.missing)
-                watch(session, config, args.viewer_top)
+            if not session.complete:
+                if args.auto:
+                    from case_scroll import navigate
+
+                    navigate(session, config, args.viewer_top, paper_positions, args.scroll_probe)
+                else:
+                    LOG.info("请在同一个案内手动滚动，每个完整页面停稳。缺页 %s",
+                             session.missing if session.missing is not None else "待识别总页数")
+                    watch(session, config, args.viewer_top)
             LOG.info("完整案例 %s", session.manifest)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, pyautogui.FailSafeException):
         LOG.info("采集停止。用相同参数恢复缺页 %s", session.missing if session is not None else "尚未读取")
         return 130
     except (OSError, ValueError, KeyError, RuntimeError, yaml.YAMLError) as error:

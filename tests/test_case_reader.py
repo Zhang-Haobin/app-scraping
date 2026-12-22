@@ -80,11 +80,29 @@ class CaseReaderTests(unittest.TestCase):
             draw_window(source, (85, 210, 776, 699), 25)
             session = CaseCapture(output, "case", 2)
             with patch("case_reader.recognize_pixels", return_value=reading("第1頁，共3頁 PAGE 1 OF 3")) as ocr:
-                for now in (0, 0.6, 1.2, 2.0):
-                    session.observe(source, 168, 1, now, None)
+                session.observe(source, 168, 1, 0, None)
+                with self.assertRaisesRegex(ValueError, "校验值"):
+                    session.observe(source, 168, 1, 0.6, None)
+                session.observe(source, 168, 1, 1.2, None)
                 self.assertEqual(ocr.call_count, 1)
             self.assertEqual(session.missing, [1, 2])
             self.assertFalse(any(session.pages_root.glob("page-*")))
+
+    def test_total_is_learned_and_retained_without_optional_check(self):
+        with TemporaryDirectory() as folder:
+            output = Path(folder)
+            source = output / "input.png"
+            draw_window(source, (85, 210, 776, 699), 25)
+            session = CaseCapture(output, "case", None)
+            self.assertFalse(session.complete)
+            self.assertIsNone(session.missing)
+            with patch("case_reader.recognize_pixels", return_value=reading("第1頁，共3頁 PAGE 1 OF 3")):
+                session.observe(source, 168, 1, 0, None)
+                session.observe(source, 168, 1, 0.6, None)
+            self.assertEqual(session.missing, [2, 3])
+            self.assertEqual(CaseCapture(output, "case", None).expected_pages, 3)
+            with self.assertRaisesRegex(ValueError, "总页数"):
+                CaseCapture(output, "case", 2)
 
 
 if __name__ == "__main__":
