@@ -182,12 +182,16 @@ class Question325SubpixelTests(unittest.TestCase):
     STAGE = QDIR / ".capture.stage-6a0e0611b6e74ac698713cbc27af9d5f"
 
     def setUp(self):
-        if not self.STAGE.is_dir():
-            self.skipTest("Question 325 retained stage unavailable")
+        capture = self.QDIR / "capture"
+        if not capture.is_dir():
+            capture = self.STAGE
+        if not capture.is_dir():
+            self.skipTest("Question 325 capture evidence unavailable")
         self.settings = yaml.safe_load((ROOT / "config.yaml").read_text())["collection"]["trial"]
         self.templates = load_templates()
         self.window = SimpleNamespace(width=859, height=844)
-        self.paths = [self.STAGE / n for n in ("after.png", "supplement-01.png", "supplement-02.png", "supplement-03.png")]
+        images = ("after.png", "supplement-01.png", "supplement-02.png", "supplement-03.png")
+        self.paths = [capture / name for name in images]
         self.raw = [read_json(p.with_name(f"{p.stem}-ocr.json")) for p in self.paths]
 
     def snapshot(self, path):

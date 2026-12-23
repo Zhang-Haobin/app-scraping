@@ -1,22 +1,49 @@
-# Python & macOS 系统缓存
+# Python 和 macOS 本地文件
 __pycache__/
 *.pyc
 .DS_Store
+/.venv/
 
-# 运行日志与大量截图
-logs/
-captures/
+# 本地运行数据、正式交付、历史证据及兼容链接
+/data
+/delivery
+/archive
+/outputs
+/analysis
+/captures
+/logs
 
 # 原始题库与本地文档
+/resources/大牌題庫.csv
 /deliverables/大牌題庫.csv
 /deliverables/Excel1.xlsx
 /docs/筆試題目提取自動化.docx
-/.venv/
 
-# 实验输出大文件
-analysis/
+# 根目录截图与散落的 SQLite 文件、日志
+/*.png
+/*.jpg
+/*.jpeg
+/*.heic
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
 
-# 统一流水线正式数据
-/data/
-/outputs/
-/delivery/Type2/
+# 本地环境与凭据
+.env
+.env.*
+.envrc
+*.env
+/.aws
+secrets/
+secrets.json
+secrets.yaml
+secrets.yml
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx

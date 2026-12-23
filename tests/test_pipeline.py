@@ -118,6 +118,27 @@ class PipelineTests(unittest.TestCase):
         self.run_pipeline()
         self.assertEqual(self.reports()[-1]["skipped_existing"], 3)
 
+    def test_resume_resolves_an_archived_capture_path(self):
+        self.capture(1)
+        self.run_pipeline()
+        manifest = self.output / "run.json"
+        recorded_path = pipeline.read_json(manifest)["captures"]
+
+        archive = self.root / "archive"
+        archive.mkdir()
+        archived = self.captures.rename(archive / self.captures.name)
+        self.captures.symlink_to(archived, target_is_directory=True)
+        self.capture(2)
+
+        self.run_pipeline()
+        self.assertEqual(self.calls, [("question-001", ()), ("question-002", ())])
+        self.assertEqual(pipeline.read_json(manifest)["captures"], recorded_path)
+
+        other = self.root / "other" / self.captures.name
+        other.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "续跑的截图批次"):
+            pipeline.run_pipeline(other, self.output, {}, lambda worker: self.fail("must not run"), reserve_mib=1)
+
     def test_worker_write_failure_unlocks_full_queue_and_resumes(self):
         captured = [self.capture(i) for i in range(1, 24)]
         entered, fail = Event(), Event()

@@ -348,7 +348,10 @@ def run_pipeline(captures, output, settings, producer, *, scale=2, legacy_hints=
         expected = {"captures": str(captures), "pixel_scale": scale, "settings": settings}
         if manifest_path.exists():
             manifest = read_json(manifest_path)
-            if any(manifest.get(key) != value for key, value in expected.items()):
+            saved_captures = manifest.get("captures")
+            if (not isinstance(saved_captures, str) or not Path(saved_captures).is_absolute()
+                    or Path(saved_captures).resolve() != captures
+                    or manifest.get("pixel_scale") != scale or manifest.get("settings") != settings):
                 raise ValueError("续跑的截图批次、像素倍率或版面配置与状态目录不一致。")
         else:
             if (output / "items").exists() or (output / "latest.json").exists():

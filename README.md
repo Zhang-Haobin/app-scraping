@@ -4,21 +4,29 @@
 
 | 位置 | 用途 |
 | --- | --- |
-| 根目录 | `config.yaml`、`requirements.txt` 与兼容命令入口。原有 `.venv/bin/python unified_pipeline.py …` 等命令继续可用。 |
-| `src/app_scraping/` | 采集、OCR、Type 1 / Type 2 流水线与导出的实现。Python 代码通过 `src.app_scraping` 导入。 |
+| 根目录 | `config.yaml`、`requirements.txt` 与 10 个兼容命令入口。原有 `.venv/bin/python unified_pipeline.py …` 等命令继续可用。 |
+| `src/app_scraping/` | 采集、OCR、Type 1 / Type 2 流水线与导出的正式实现。Python 代码通过 `src.app_scraping` 导入。 |
 | `src/app_scraping/practice_templates/` | 练习页面的视觉匹配模板。 |
-| `tests/` | 单元测试与历史截图回归。 |
-| `docs/`、`deliverables/` | 项目文档、原始 Excel 资料与 `大牌題庫.csv`。该 CSV 是现有 15 列导出模板。 |
-| `data/`、`outputs/`、`captures/`、`logs/`、`analysis/` | 账本、正式导出、原图、运行日志、实验及验收记录。 |
+| `scripts/`、`tests/`、`docs/` | Type 2 命令、离线回归和运行文档。 |
+| `resources/大牌題庫.csv` | 现有 15 列导出模板。旧路径 `deliverables/大牌題庫.csv` 仍可访问。 |
+| `data/` | 按题库、版本和类型保存 SQLite 账本、原始截图、OCR、案例缓存及流水线导出。 |
+| `delivery/` | 正式交付。Type 1 的校订 CSV 位于 `Type1/Type1-970-reviewed.utf8.csv`，Type 2 的工作簿和旁件位于 `Type2/`。 |
+| `analysis/`、`captures/`、`logs/` | 本地回归夹具、验收资料、运行状态与新建试跑文件。 |
+| `archive/` | 历史试跑、截图、日志快照和原始资料。历史交付位于 `old_exports/outputs/`，可从旧 `outputs/` 路径访问。 |
 
-从项目根目录运行测试和分析脚本。直接执行子目录中的 Python 分析脚本时使用 `PYTHONPATH=.`，例如 `PYTHONPATH=. .venv/bin/python analysis/type1-production-970-final/audit.py`。该验收命令会执行正式导出核验。三个终端续跑脚本会按脚本位置找到项目根目录。
+本地数据、交付、归档、模板及兼容链接由 `.gitignore` 排除。从其他检出目录运行时，需要提供相应模板和离线测试夹具。现有项目结构及下一阶段的每日自动采集路线见 [架构与自动化报告](docs/architecture-and-automation.md)。
+
+从项目根目录运行离线回归和帮助命令。测试使用临时账本和已保存的图像，部分用例调用本机 Apple Vision。三个 Type 2 shell 脚本会按自身位置找到项目根目录。
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python unified_pipeline.py --help
+.venv/bin/python -B -m unittest discover -s tests -v
+.venv/bin/python -B unified_pipeline.py --help
+.venv/bin/python -B -m src.app_scraping.type2_production --help
 ```
 
-`analysis/` 中的 `baseline/` 和 `stage-c-draft/` 保留历史源码。回放 OCR 基线时，从项目根目录使用兼容启动器，例如 `.venv/bin/python -m src.app_scraping.archive_runner analysis/ocr-optimization-round1/baseline/question_ocr.py --help`。Type 2 异步 OCR 草稿依赖主线尚未提供的 `recognize_type2_capture`，仍作为历史草稿保留。
+从项目根目录运行历史分析脚本时设置 `PYTHONPATH=.`。例如 `PYTHONPATH=. .venv/bin/python analysis/type1-production-970-final/audit.py` 会调用 Type 1 导出并更新验收产物。历史 OCR 基线可用 `.venv/bin/python -m src.app_scraping.archive_runner archive/analysis/ocr-optimization-round1/baseline/question_ocr.py --help` 查看帮助。Type 2 异步 OCR 草稿与集成补丁位于 `archive/analysis/type2-performance/stage-c-draft/`。
+
+归档按原批次保存。旧截图批次路径和历史分析状态目录通过相对符号链接继续访问。归档前的运行日志快照位于 `archive/logs/estate_scraper-before-layout.log`，旧 OCR 继续从 `logs/estate_scraper.log` 读取历史重叠率。
 
 在 macOS 14 或更新版本的已登录桌面会话中运行。给启动 Python 的应用开启「屏幕与系统音频录制」和「辅助功能」。如果授权后检查仍失败，退出并重新打开该应用。
 
@@ -45,6 +53,8 @@ python3 -m venv .venv
 在 `config.yaml` 的 `capture.region` 填写 `[左, 上, 右, 下]` 可同时保存 `region.png`。把鼠标移到区域的两个角，用 `coords` 读取相对于窗口左上角的逻辑坐标。程序会按实际截图像素比例裁切，整窗 `window.png` 也会保留。
 
 ## Type 1 正式运行
+
+已完成的 970 题使用 `data/production/eaqe/production/type1/`，运行 ID 为 `type1-production-970`，序列为 `standard-practice-970`。正式交付为 `delivery/Type1/Type1-970-reviewed.utf8.csv`。它与 `analysis/type1-production-970-final/verification.json` 记录的校订版本哈希一致，包含第 960–970 题的参考表复核。源 OCR 导出及其编码审计保存在正式账本的 `exports/` 下。
 
 在已授权的 Terminal 中运行。先将 App 停在本次获授权起始题的题首，确认题号、总题数与题干可见。以下以普通练习第 1–20 题为例，使用前按本次授权范围填写绝对起止题号。每次新任务使用新的 `TYPE1_RUN`，续跑沿用同一个值。题库、版本和练习序列相同的任务沿用同一组标识。
 
@@ -92,7 +102,7 @@ cd /Users/tonyzhang/Downloads/app_scraping
 ./scripts/export_type2.sh
 ```
 
-正式账本、截图和日志在 `data/production/eaqe/production/type2/`。全部核验通过后，导出目录为 `delivery/Type2/`。恢复方式、耗时及暂停条件见 [Type 2 正式运行说明](docs/type2-production.md)。
+正式账本、截图和日志在 `data/production/eaqe/production/type2/`。现有 `delivery/Type2/` 包含 424 道题、31 个案例和 121 个 PDF 页面的截图、OCR 与审计旁件。交付目录的文件集合须与 `commit.json` 一致。整理时发现的 Finder 元数据按原有层级保存在 `archive/old_exports/Type2-finder-metadata/`。恢复方式、耗时及暂停条件见 [Type 2 正式运行说明](docs/type2-production.md)。
 
 ## 采集练习题
 
@@ -117,7 +127,7 @@ cd /Users/tonyzhang/Downloads/app_scraping
 `vision_ocr.py` 对选中的采集序号逐张运行本机 Apple Vision。直接使用原图，按 `zh-Hant`、`en-US` 的优先顺序识别。运行时可以关闭练习 App。[Apple Vision 文字识别文档](https://developer.apple.com/documentation/vision/recognizing-text-in-images)
 
 ```bash
-.venv/bin/python vision_ocr.py --captures captures/trial-20261221-151137-ddc5wj6y \
+.venv/bin/python vision_ocr.py --captures archive/captures/trial-archive/trial-20261221-220817-pke550ug \
   --questions 1 7 23 36 51 54 60 78 89 100 --output analysis/ocr-run
 ```
 
@@ -128,11 +138,11 @@ cd /Users/tonyzhang/Downloads/app_scraping
 在本机 Terminal 中运行。`--questions` 选择采集序号。`--compare` 同时测量拼接 OCR 和逐图 OCR，并在 `metadata/` 中保留两组结果。
 
 ```bash
-.venv/bin/python question_ocr.py --captures captures/trial-20261221-154832-3zrnrfnp \
-  --questions 8 16 23 34 37 45 49 60 77 83 --compare --output analysis/ocr-run
+.venv/bin/python question_ocr.py --captures archive/captures/trial-archive/trial-20261222-094255-8hwu8is3 \
+  --questions 8 16 23 34 37 45 49 60 77 83 --compare --output analysis/ocr-run-compare
 ```
 
-输出目录包含汇总 `questions.json`、逐题 `questions/`、`raw-ocr.txt` 和逐题 `metadata/`。题库 JSON 和 CSV 使用 `deliverables/大牌題庫.csv` 的 15 列。`questions.utf8.csv` 始终保留 Unicode 全文。所有字符可按 CP950 编码，或按 `--cp950-review` 核验转换后可编码时，同时生成 `questions.csv`。编码异常和转换位置见 `metadata.json`。缺少的可选项在 JSON 中为 `null`，CSV 对应单元格留空。
+输出目录包含汇总 `questions.json`、逐题 `questions/`、`raw-ocr.txt` 和逐题 `metadata/`。题库 JSON 和 CSV 使用 `resources/大牌題庫.csv` 的 15 列。`questions.utf8.csv` 始终保留 Unicode 全文。所有字符可按 CP950 编码，或按 `--cp950-review` 核验转换后可编码时，同时生成 `questions.csv`。编码异常和转换位置见 `metadata.json`。缺少的可选项在 JSON 中为 `null`，CSV 对应单元格留空。
 
 拼接根据采集 metadata 中的重叠率估计位移，并以原图验证。旧批次继续读取日志。结构提取失败时尝试备用路径，仍无法提取的题进入 `exceptions.json`。用 `ocr_review.py --help` 可以查看两种路径的复测命令。
 
