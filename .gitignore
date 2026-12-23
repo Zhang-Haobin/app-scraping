@@ -1,6 +1,7 @@
 # Python 和 macOS 本地文件
 __pycache__/
 *.pyc
+.pytest_cache/
 .DS_Store
 /.venv/
 
@@ -39,6 +40,7 @@ __pycache__/
 .env.*
 .envrc
 *.env
+!/.env.example
 /.aws
 secrets/
 secrets.json

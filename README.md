@@ -55,6 +55,8 @@ python3 -m venv .venv
 
 已完成的 970 题使用 `data/production/eaqe/production/type1/`，运行 ID 为 `type1-production-970`，序列为 `standard-practice-970`。正式交付为 `delivery/Type1/Type1-970-reviewed.utf8.csv`，其哈希和第 960–970 题的参考表复核记录位于 `archive/analysis/type1-production-970-final/verification.json`。源 OCR 导出及编码审计在正式账本的 `exports/` 下。如需恢复此特定批次，原续跑命令已迁至 `./scripts/resume_type1.sh`。
 
+历史终审版的离线复现位于 `delivery/Type1/corrected/historical-v2-merged-final/Type1-970-final.utf8.csv`。该版本保留历史验收中的已知文字风险。规则、Qwen 历史补丁和终审补丁的回放检查点位于独立的 `data/corrections/`。 [OCR 校订迁移与离线回放](docs/ocr-correction-migration.md)
+
 在已授权的 Terminal 中运行。先将 App 停在本次获授权起始题的题首，确认题号、总题数与题干可见。以下以普通练习第 1–20 题为例，使用前按本次授权范围填写绝对起止题号。每次新任务使用新的 `TYPE1_RUN`，续跑沿用同一个值。题库、版本和练习序列相同的任务沿用同一组标识。
 
 ```zsh
