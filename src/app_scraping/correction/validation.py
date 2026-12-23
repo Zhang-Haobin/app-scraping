@@ -11,13 +11,14 @@ from ..pipeline_state import Pause
 
 CORRECTION_ROOT = PROJECT_ROOT / "data" / "corrections"
 CORRECTION_DELIVERY = PROJECT_ROOT / "delivery" / "Type1" / "corrected"
+TYPE2_CORRECTION_DELIVERY = PROJECT_ROOT / "delivery" / "Type2-corrected"
 
 
 def check_work_outputs(*paths, source=None, delivery=False):
     """Reject writes outside separate correction, release, or temporary work roots."""
     roots = [CORRECTION_ROOT, Path(gettempdir()).resolve()]
     if delivery:
-        roots.append(CORRECTION_DELIVERY)
+        roots.extend((CORRECTION_DELIVERY, TYPE2_CORRECTION_DELIVERY))
     resolved = [path.resolve() for path in paths]
     if len(set(resolved)) != len(resolved) or (source is not None and source.resolve() in resolved):
         raise Pause("correction outputs must be distinct from their input and from each other")
