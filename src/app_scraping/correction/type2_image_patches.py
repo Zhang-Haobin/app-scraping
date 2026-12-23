@@ -81,6 +81,256 @@ PILOT_POST_QWEN_CASE_IMAGE_PATCHES: Tuple[ImageBoundCasePatch, ...] = (
 )
 
 
+# Additional Stage 2C pilot fixes (kept separate so Stage 2B pilot-v2 replay stays immutable).
+STAGE2C_EXTRA_PILOT_CASE_PATCHES: Tuple[ImageBoundCasePatch, ...] = (
+    ImageBoundCasePatch(
+        case_uid="case-b996c19b369b75d83a7bde390d11515e65cbdbcaa94667a8844c5b8c22a8fe13",
+        page=4,
+        target_type="table_cell",
+        target_id="T2",
+        row=5,
+        column=1,
+        old_fragment="標18樓B室",
+        new_fragment="標的18樓B室",
+        rule_name="img_verified_c04_p4_t2_r5c1_biao_di",
+        image_filename="page.png",
+        image_sha256="ce38a1c0096f80d3bb9e91b82ac9e6e686b0a9125c151b0998806c4d851188b7",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2b-visual-audit-c04-r5c1",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-683faf4a68bb3f2eab4ea089d115047abf53d5858382d20b818183008a73a388",
+        page=1,
+        target_type="block",
+        target_id="block:3",
+        row=None,
+        column=None,
+        old_fragment="否決重大收瞒。",
+        new_fragment="否決重大收購。",
+        rule_name="img_verified_c07_p1_block3_shou_gou",
+        image_filename="page.png",
+        image_sha256="d88495bab3071507a4408379ba073181e264ffb5abc48fc5d4d8024b47564b52",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2b-visual-audit-c07-block3",
+    ),
+)
+
+
+STAGE2C_POST_QWEN_QUESTION_PATCHES: Tuple[ImageBoundQuestionPatch, ...] = (
+    ImageBoundQuestionPatch(
+        question_uid="q-137bb85144c678fd5aa4b28b25fbca430f4b8dc7918901a7aaf4578727acbe28",
+        number=109,
+        field="explanation",
+        old_fragment="不能因同在查冊欄便視為",
+        new_fragment="不能因同在轇轕欄便視為",
+        rule_name="img_verified_q109_revert_jiao_ge",
+        image_filename="after.png",
+        image_sha256="e0998f5ceae9187a283842112c3c0e2115c8b803fa190bdcc716f3cbe1273bf9",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2c-visual-audit-a007-revert",
+    ),
+    ImageBoundQuestionPatch(
+        question_uid="q-a5d397399654716d546159b501e105683c41016d66b6daadd4a7a16bbd187494",
+        number=150,
+        field="option_a",
+        old_fragment="，10%\n照用全部字句",
+        new_fragment="照用全部字句",
+        rule_name="img_verified_q150_strip_badge_10pct",
+        image_filename="after.png",
+        image_sha256="a0f5b057a825a7a2f16fb0b206cc2e52b5c49a192e89fa090c669855a7be4253",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2c-visual-audit-r01-badge",
+    ),
+    ImageBoundQuestionPatch(
+        question_uid="q-55448deab63422022c5f537134064f1bb466310555f40fc8217ed42dff7bb848",
+        number=234,
+        field="option_e",
+        old_fragment="管理公司既沒有註冊，便不能發出帳單",
+        new_fragment="管理公司既沒有註冊轇轕，便不能發出帳單",
+        rule_name="img_verified_q234_revert_jiao_ge",
+        image_filename="after.png",
+        image_sha256="df2d6658483298c71a3f01d291aa81b37727f5a4a329232902dc4b3c8a07fe49",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2c-visual-audit-a010-revert",
+    ),
+    ImageBoundQuestionPatch(
+        question_uid="q-1c426c04187e7537063526a2256743b659b8ab1afad2c592f21150d38e0909b8",
+        number=398,
+        field="explanation",
+        old_fragment="09-06_CRE.paf；",
+        new_fragment="09-06_CRE.pdf；",
+        rule_name="img_verified_q398_fix_pdf_ext",
+        image_filename="supplement-01.png",
+        image_sha256="3406f8f394b609fe58bffec4db4e702be2a138bdcdbf0e9b0969d10cac2f18ee",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2c-visual-audit-a019-fix",
+    ),
+    ImageBoundQuestionPatch(
+        question_uid="q-cf4efaa3c5fd506b50d8c99785d35ae1835c005f3f0c3fc9f551360792738d24",
+        number=417,
+        field="explanation",
+        old_fragment="公司只有一頁從未講解或抽查的指引",
+        new_fragment="領峯只有一頁從未講解或抽查的指引",
+        rule_name="img_verified_q417_fix_ling_feng",
+        image_filename="supplement-01.png",
+        image_sha256="c4570cef0977ea3bc9d0213a2257c59dbe52b508cf38fb69e80286246ffd1556",
+        bbox_px=(0, 0, 1, 1),
+        reviewer="stage2c-visual-audit-a026-fix",
+    ),
+)
+
+STAGE2C_POST_QWEN_CASE_PATCHES: Tuple[ImageBoundCasePatch, ...] = (
+    # --- Reverts/fixes for AI new_applied errors (6) ---
+    ImageBoundCasePatch(
+        case_uid="case-68889e7867843658c90165e3ee6f9e4481640c8d6e906fc2a3cf08a0ec5a2db4",
+        page=3, target_type="table_cell", target_id="T1", row=1, column=5,
+        old_fragment="受益各方 IN FAVOUR OF", new_fragment="受惠各方 IN FAVOUR OF",
+        rule_name="img_verified_c6888_p3_revert_shou_hui",
+        image_filename="page.png", image_sha256="dfe7f15acfa51d574cb9c99d507e83e508d1bc1ff8d262d398f202cdf66608a6",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-a079-revert",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-089c4fb52af4480cc4818e8107ddf733735d38dc114524286de4fb2784af6079",
+        page=4, target_type="table_cell", target_id="T3", row=3, column=4,
+        old_fragment="核對已註冊業主及按揭", new_fragment="核對已註冊業主及轇轕",
+        rule_name="img_verified_c089c_p4_revert_jiao_ge",
+        image_filename="page.png", image_sha256="cf4bc28a83767fa978ea25d230ecde4565a1c36e620bfcfe02738333750f944c",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-a091-revert",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-bb882f9d4ca8cdcbdc7404cd0ed9f179cf853f8a90ed6f6d8728601b03795dac",
+        page=3, target_type="table_cell", target_id="T1", row=3, column=5,
+        old_fragment="OWNERS AND MANAGER", new_fragment="ALL OWNERS AND MANAGER",
+        rule_name="img_verified_cbb88_p3_restore_all_owners",
+        image_filename="page.png", image_sha256="dec1dc9b40b47c9a45757ac274f6ef0cc0a05199dd783311e77631017255b7f6",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-a114-revert",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-bb882f9d4ca8cdcbdc7404cd0ed9f179cf853f8a90ed6f6d8728601b03795dac",
+        page=4, target_type="table_cell", target_id="T3", row=2, column=2,
+        old_fragment="張啟明以電郵提出指定人為藍港名義有限公司", new_fragment="張啟明以未簽電郵提出藍港名義有限公司",
+        rule_name="img_verified_cbb88_p4_restore_wei_qian",
+        image_filename="page.png", image_sha256="980250acd5aa7c9b2c2b522e4c507e65af2bcf42476e55470dcf988086729bbd",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-a116-revert",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-a94a382cd7f49df2134d917fc050cc427308925d8ea9cda29065962dc2c02fb0",
+        page=1, target_type="block", target_id="block:3", row=None, column=None,
+        old_fragment="承接\n委任", new_fragment="承購\n委任",
+        rule_name="img_verified_ca94a_p1_fix_cheng_gou",
+        image_filename="page.png", image_sha256="ddddf3d27541aab9ddb428affc11e6e8cc6de96ed6c7ca14add0afb909cf27e9",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-a125-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-bf750d6821a121c63415bfb495b752161cc80a8ff572b107c5e1329f01b5504e",
+        page=1, target_type="block", target_id="block:3", row=None, column=None,
+        old_fragment="舊樓\n契所稱的建築面積", new_fragment="舊樓\n書所稱的建築面積",
+        rule_name="img_verified_cbf75_p1_revert_lou_shu",
+        image_filename="page.png", image_sha256="5048ae1beb24fe010b4c3ec0ac7968273208908f4d7e782079c455b7eb5870bf",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-a127-revert",
+    ),
+    # --- Verified true OCR errors recovered from rejected items (7) ---
+    ImageBoundCasePatch(
+        case_uid="case-78dcf5246e7275761f713f59c5ab79b2088f1de3ed01143ac5487c36062c7b14",
+        page=6, target_type="table_cell", target_id="T2", row=5, column=2,
+        old_fragment="待籔約前確認", new_fragment="待簽約前確認",
+        rule_name="img_verified_c78dc_p6_fix_qian_yue",
+        image_filename="page.png", image_sha256="d4ce58e3a596420e92fbd86a009f2f3172797f206f0d87a78bc1c69a7cef00e8",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r10-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-fb653ca8ecb8ac8debbd40d73aba788af7a7cadac839996b8864df995e3f6cb1",
+        page=3, target_type="table_cell", target_id="T2", row=1, column=1,
+        old_fragment="W3LI目飯", new_fragment="項目 ITEM",
+        rule_name="img_verified_cfb65_p3_fix_hdr_item",
+        image_filename="page.png", image_sha256="9ebcfbd4cbac7853974d0129432daa9bed18aec82eefe2a4b19c23d0ede96201",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r15-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-288f0bcb87b123445db00868c8a25381d396393030ad077f84ad2e21a42783d7",
+        page=5, target_type="table_cell", target_id="T2", row=5, column=1,
+        old_fragment="A00g", new_fragment="BODY",
+        rule_name="img_verified_c288f_p5_fix_body_label",
+        image_filename="page.png", image_sha256="6c2c92bad9a4876861fa8ebbab69976763608fd5f03dcc309a34f13bdd3232a3",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r16-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-288f0bcb87b123445db00868c8a25381d396393030ad077f84ad2e21a42783d7",
+        page=5, target_type="table_cell", target_id="T3", row=1, column=1,
+        old_fragment="W3LI目近", new_fragment="項目 ITEM",
+        rule_name="img_verified_c288f_p5_fix_hdr_item",
+        image_filename="page.png", image_sha256="6c2c92bad9a4876861fa8ebbab69976763608fd5f03dcc309a34f13bdd3232a3",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r17-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-4d4d8040add665a8414c6bd75aae9046399726d1a4e6295764045eb13788ec6b",
+        page=4, target_type="table_cell", target_id="T1", row=4, column=1,
+        old_fragment="其他已登記擊轕", new_fragment="其他已登記轇轕",
+        rule_name="img_verified_c4d4d_p4_fix_jiao_ge",
+        image_filename="page.png", image_sha256="c3a5d045a42dd27d1b16e7195fc9a9c75b5dc7a0c82493f1e610f2df057a088c",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r24-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-4d4d8040add665a8414c6bd75aae9046399726d1a4e6295764045eb13788ec6b",
+        page=4, target_type="block", target_id="block:1", row=None, column=None,
+        old_fragment="物業頍別 PART 1CITEM 6:PROPERTY CATEGORY",
+        new_fragment="物業類別 PART 1 C ITEM 6: PROPERTY CATEGORY",
+        rule_name="img_verified_c4d4d_p4_fix_category_hdr",
+        image_filename="page.png", image_sha256="c3a5d045a42dd27d1b16e7195fc9a9c75b5dc7a0c82493f1e610f2df057a088c",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r23-fix",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-4d4d8040add665a8414c6bd75aae9046399726d1a4e6295764045eb13788ec6b",
+        page=4, target_type="table_cell", target_id="T2", row=2, column=1,
+        old_fragment="現有文件所載顙別", new_fragment="現有文件所載類別",
+        rule_name="img_verified_c4d4d_p4_fix_lei_bie",
+        image_filename="page.png", image_sha256="c3a5d045a42dd27d1b16e7195fc9a9c75b5dc7a0c82493f1e610f2df057a088c",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r25-fix",
+    ),
+    # --- Format anomalies & remaining empty cell verified on original PNGs (5) ---
+    ImageBoundCasePatch(
+        case_uid="case-dd17699a345b86fd2aad408e0ade72a369bb1fb8176fcea35f5f6399e545cf4b",
+        page=2, target_type="table_cell", target_id="T2", row=2, column=6,
+        old_fragment="ASSIGNM ENT", new_fragment="ASSIGNMENT",
+        rule_name="img_verified_cdd17_p2_fix_assignment",
+        image_filename="page.png", image_sha256="1710dfa095d6ae8de2cb81d16ebe59c08e4ce456ddf0d815b2fd3fdc84500d7a",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-fmt-assignm",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-dd17699a345b86fd2aad408e0ade72a369bb1fb8176fcea35f5f6399e545cf4b",
+        page=2, target_type="table_cell", target_id="T2", row=2, column=7,
+        old_fragment="HK$8,260,00 0", new_fragment="HK$8,260,000",
+        rule_name="img_verified_cdd17_p2_fix_amount_8260k",
+        image_filename="page.png", image_sha256="1710dfa095d6ae8de2cb81d16ebe59c08e4ce456ddf0d815b2fd3fdc84500d7a",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-fmt-8260k",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-dd17699a345b86fd2aad408e0ade72a369bb1fb8176fcea35f5f6399e545cf4b",
+        page=3, target_type="table_cell", target_id="T1", row=3, column=1,
+        old_fragment="f:KS6062805", new_fragment="HK9606280050",
+        rule_name="img_verified_cdd17_p3_fix_docid_hk960",
+        image_filename="page.png", image_sha256="6289a7c8f9aa7f1c9cbf34af99e6d45bd37b45b29e9c5fad58f3cf501a2d4852",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-fmt-hk960",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-5dc902a98f47e2c846cec1dd454e3e296b1a8c24b23e10f01c56092a847eb01b",
+        page=2, target_type="table_cell", target_id="T2", row=2, column=7,
+        old_fragment="HK$3,180,000,0\n00", new_fragment="HK$3,180,000,000",
+        rule_name="img_verified_c5dc9_p2_fix_amount_3180m",
+        image_filename="page.png", image_sha256="e27cb541b2910c7ccfffcb08700ce0b863b6fe4e7f476dbaa6ad4987c402628f",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-fmt-3180m",
+    ),
+    ImageBoundCasePatch(
+        case_uid="case-b607f84f3cf616011e07f8e82c7ae0e0526a0873bc6168b4b91ee877665b9ad9",
+        page=3, target_type="table_cell", target_id="T2", row=4, column=4,
+        old_fragment="", new_fragment="收件、掃描及入帳資料輸入",
+        rule_name="img_verified_cb607_p3_fill_duty_r4c4",
+        image_filename="page.png", image_sha256="013a6c81ba13c175757b85422f85cf6b6dd509bf77c62fb54bfe2a7b68ea74f7",
+        bbox_px=(0, 0, 1, 1), reviewer="stage2c-visual-audit-r4c4-fill",
+    ),
+)
+
+
 def apply_post_qwen_image_verified_case_patches(
     cases: Dict[Tuple[str, str, str], List[Dict[str, Any]]],
     specs: Sequence[ImageBoundCasePatch] = PILOT_POST_QWEN_CASE_IMAGE_PATCHES,
@@ -115,13 +365,17 @@ def apply_post_qwen_image_verified_case_patches(
         else:
             raise ValueError(f"Unsupported case target_type: {spec.target_type}")
         cur = obj.get("text", "")
-        cnt = cur.count(spec.old_fragment)
+        if spec.old_fragment == "":
+            cnt = 1 if cur == "" else 0
+            updated = spec.new_fragment if cnt == 1 else cur
+        else:
+            cnt = cur.count(spec.old_fragment)
+            updated = cur.replace(spec.old_fragment, spec.new_fragment, 1) if cnt == 1 else cur
         if cnt != 1:
             raise ValueError(
                 f"Case image patch uniqueness failed for {spec.rule_name}: "
                 f"count={cnt} for {spec.old_fragment!r}"
             )
-        updated = cur.replace(spec.old_fragment, spec.new_fragment, 1)
         obj["text"] = updated
         events.append(CasePatch(
             case_uid=uid, capture_version=cap, ocr_version=ocr, page=spec.page,
