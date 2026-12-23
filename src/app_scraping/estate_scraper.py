@@ -269,8 +269,8 @@ def main():
         parser.error("--ocr-output 和 --cp950-review 须与 --with-ocr 搭配。")
 
     try:
-        log_dir = PROJECT_DIR / "logs"
-        log_dir.mkdir(exist_ok=True)
+        log_dir = PROJECT_DIR / "data" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(message)s",

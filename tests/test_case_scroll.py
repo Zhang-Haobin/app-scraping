@@ -81,7 +81,7 @@ class CaseScrollTests(unittest.TestCase):
 
     def test_stage_c_fixed_footer_excluded_measures_exact_shift(self):
         evidence = Path(
-            "analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z/"
+            "archive/analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z/"
             "repair-cache/case-1/navigation/20261222T062015.376828Z"
         )
         before_gray = np.asarray(Image.open(evidence / "before.png").convert("L"))

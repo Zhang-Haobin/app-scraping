@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from archive_fixtures import read_archived_question
 from PIL import Image
 
 from src.app_scraping.atomic_files import atomic_json
@@ -23,8 +24,8 @@ from src.app_scraping.vision_ocr import RecognitionError
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CASE_1_RESULTS = ROOT / "outputs/substep6a-92207b17/questions"
-CASE_2_RESULTS = ROOT / "analysis/type2-performance/stage-a-live/case2-20-29-retest-01/fast/data/eaqe/prod/type2/questions"
+CASE_1_RESULTS = ROOT / "archive/old_exports/outputs/substep6a-92207b17/questions"
+CASE_2_RESULTS = ROOT / "archive/analysis/type2-performance/stage-a-live/case2-20-29-retest-01/fast/data/eaqe/prod/type2/questions"
 
 
 class PracticeReplay:
@@ -258,7 +259,7 @@ class ProductionTests(unittest.TestCase):
 
     @unittest.skipUnless(CASE_1_RESULTS.is_dir(), "case replay fixture unavailable")
     def test_verified_pdf_return_keeps_an_already_complete_capture(self):
-        case = read_json(next(CASE_1_RESULTS.glob("*.json")))["case"]
+        case = read_archived_question(next(CASE_1_RESULTS.glob("*.json")))["case"]
         source = Path(case["capture_dir"])
         directory = self.root / "cache" / "case-1"
         copytree(source, directory)
@@ -284,7 +285,7 @@ class ProductionTests(unittest.TestCase):
     def test_cumulative_delivery_audits_cases_and_is_repeatable(self):
         cases = {}
         for path in (next(CASE_1_RESULTS.glob("*.json")), next(CASE_2_RESULTS.glob("*/result/question.json"))):
-            case = read_json(path)["case"]
+            case = read_archived_question(path)["case"]
             cases[case["number"]] = case
 
         def bind(store, screen):

@@ -183,7 +183,7 @@ def collect_practice(config, config_dir, find_window, save_window_png, question_
 
         limits = config.get("pipeline", {})
         run = create_run()
-        output = ocr_output or config_dir / "analysis" / f"pipeline-{run.name}"
+        output = ocr_output or config_dir / "data" / "trials" / f"pipeline-{run.name}"
         run_pipeline(run, output, settings["trial"], capture, live=True, cp950_review=cp950_review,
                      scale=limits.get("pixel_scale", 2), reserve_mib=limits.get("min_free_mib", 512),
                      max_rss_mib=limits.get("max_rss_mib", 2048), stall_seconds=limits.get("stall_seconds", 60))

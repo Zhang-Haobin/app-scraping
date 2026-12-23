@@ -17,7 +17,7 @@ from src.app_scraping.unified_pipeline import Screen, Session
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "analysis/type2-q249"
+FIXTURE = ROOT / "archive/analysis/type2-q249"
 
 
 @unittest.skipUnless((FIXTURE / "paused-ocr.json").is_file(), "production q249 replay is unavailable")

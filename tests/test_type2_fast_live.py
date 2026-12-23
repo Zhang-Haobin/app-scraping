@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 import yaml
 
+from archive_fixtures import read_archived_question
 from src.app_scraping.case_navigation import Detection
 from src.app_scraping.ocr_layout import load_templates
 from src.app_scraping.pipeline_cases import Cases, CaseVersion
@@ -22,7 +23,7 @@ from src.app_scraping.unified_pipeline import Screen, main
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PILOT = ROOT / "analysis/substep6b-pilot/eaqe/pilot/type2"
+PILOT = ROOT / "archive/analysis/substep6b-pilot/eaqe/pilot/type2"
 
 
 class Type2FastDriverTests(unittest.TestCase):
@@ -235,7 +236,7 @@ class Type2FastDriverTests(unittest.TestCase):
     @unittest.skipUnless(PILOT.exists(), "Type 2 pilot evidence unavailable")
     def test_warm_caches_revalidate_identity_and_reject_changed_bytes(self):
         stage = sorted(PILOT.glob("questions/*/result/question.json"), key=lambda p: read_json(p)["number"])[0]
-        entry = read_json(stage)
+        entry = read_archived_question(stage)
         capture = Path(entry["case"]["capture_dir"])
         ocr = Path(entry["case"]["ocr_dir"])
         uid = entry["case"]["uid"]

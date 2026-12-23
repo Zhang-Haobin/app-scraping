@@ -19,7 +19,7 @@ from src.app_scraping.unified_pipeline import Screen, encode, read_field
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "analysis" / "type2-production-q017"
+FIXTURE = ROOT / "archive" / "analysis" / "type2-production-q017"
 
 
 @unittest.skipUnless((FIXTURE / "evidence.json").is_file(), "Type 2 question 17 archived capture unavailable")

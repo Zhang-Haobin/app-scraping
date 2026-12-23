@@ -18,8 +18,8 @@ from src.app_scraping.unified_pipeline import Screen, Session
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PILOT = ROOT / "analysis/type1-speed-pilot/run-20261222T125639.548071Z/eaqe/speed-pilot/type1"
-D1 = ROOT / "analysis/type1-stability-100/run-20261223T013541Z-SuC6oK/eaqe/stability-100/type1"
+PILOT = ROOT / "archive/analysis/type1-speed-pilot/run-20261222T125639.548071Z/eaqe/speed-pilot/type1"
+D1 = ROOT / "archive/analysis/type1-stability-100/run-20261223T013541Z-SuC6oK/eaqe/stability-100/type1"
 PRODUCTION = ROOT / "data/production/eaqe/production/type1"
 QUESTION_960 = PRODUCTION / "questions/q-51c7f05113486a4abbacf7a43d3f8c18bffa1fc54f1a5b13a8a81521f50a6492"
 
@@ -204,7 +204,7 @@ class Type1FastLiveTests(unittest.TestCase):
         before = QUESTION_960 / "before/window.png"
         answered = QUESTION_960 / "capture/originals/01.png"
         if not answered.is_file():
-            answered = ROOT / "analysis/type1-production-970-final/question-960-answered-top.png"
+            answered = ROOT / "archive/analysis/type1-production-970-final/question-960-answered-top.png"
         settings = yaml.safe_load((ROOT / "config.yaml").read_text())["collection"]["trial"]
         templates = load_templates()
         with Image.open(before) as image:

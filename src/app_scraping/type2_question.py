@@ -925,7 +925,7 @@ def main():
             reading = build_reading([path], [raw], scale, settings, load_templates())
             report.update(status="inspected", question=reading.summary())
         else:
-            lock = PROJECT_DIR / "analysis/type2-question-substep5/.live.lock"
+            lock = PROJECT_DIR / "data" / "logs" / ".type2-question.lock"
             lock.parent.mkdir(parents=True, exist_ok=True)
             with exclusive(lock):
                 if args.command == "explore":

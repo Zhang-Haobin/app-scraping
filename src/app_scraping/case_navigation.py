@@ -1270,7 +1270,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
-        log_dir = PROJECT_DIR / "logs"
+        log_dir = PROJECT_DIR / "data" / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         with exclusive(log_dir / ".collect.lock"):
             runs.mkdir(parents=True, exist_ok=True)

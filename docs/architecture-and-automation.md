@@ -4,6 +4,8 @@
 
 当前有三条运行路径。试跑入口面向桌面校准、截图和同批 OCR 续跑。Type 1 正式入口支持实时采集、历史截图回放、离线 OCR 和分批 CSV 导出。Type 2 生产入口负责 424 题的采集、续跑和累计交付。正式运行依赖已登录的 macOS 桌面、目标窗口、屏幕录制和鼠标控制权限。现有识别引擎是本机 Apple Vision。 [运行说明](../README.md) · [Type 2 正式运行说明](type2-production.md)
 
+正式命令以 `src.app_scraping` 模块或 `scripts/` 启动。试跑的截图、日志和 OCR 检查点分别进入 `data/captures/`、`data/logs/` 和 `data/trials/`。正式账本与交付清单保持原有路径，历史实验由回归测试直接从 `archive/analysis/` 读取。归档检查点若需续跑，先在工作目录生成可写副本。 [试跑续跑说明](../README.md#边采集边-ocr)
+
 ```mermaid
 flowchart LR
     Trial["试跑入口"] --> TrialOCR["试跑截图与 OCR 检查点"]

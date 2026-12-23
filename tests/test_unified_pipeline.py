@@ -17,9 +17,9 @@ from src.app_scraping.unified_replay import normalize_result
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-STAGE_C = PROJECT / "analysis/type2-question-substep5/stage-c/terminal-20261222T081955.435537Z"
-CASE = PROJECT / "analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z/cache/case-1"
-OCR = PROJECT / "analysis/case-ocr-substep4/case-1"
+STAGE_C = PROJECT / "archive/analysis/type2-question-substep5/stage-c/terminal-20261222T081955.435537Z"
+CASE = PROJECT / "archive/analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z/cache/case-1"
+OCR = PROJECT / "archive/analysis/case-ocr-substep4/case-1"
 NAME = "翠嶺軒按揭及建築命令個案"
 
 

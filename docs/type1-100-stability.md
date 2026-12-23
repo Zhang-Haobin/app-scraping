@@ -10,14 +10,14 @@
 
 ```zsh
 cd /Users/tonyzhang/Downloads/app_scraping
-TYPE1_ROOT="$PWD/analysis/type1-stability-100/$(date -u +%Y%m%dT%H%M%SZ)"
+TYPE1_ROOT="$PWD/data/trials/type1-stability-100/$(date -u +%Y%m%dT%H%M%SZ)"
 TYPE1_RUN=type1-stability-100
 TYPE1_FIRST=1
 TYPE1_STOP=100
 mkdir -p "$TYPE1_ROOT"
 type1_args=(--data-root "$TYPE1_ROOT" --bank-id eaqe --edition stability-100
             --sequence-id standard-practice-1394 --mode type1 --reserve-mib 1024)
-type1() { .venv/bin/python unified_pipeline.py "${type1_args[@]}" "$@"; }
+type1() { .venv/bin/python -m src.app_scraping.unified_pipeline "${type1_args[@]}" "$@"; }
 TYPE1_DB="$TYPE1_ROOT/eaqe/stability-100/type1/state.sqlite3"
 df -Pk "$TYPE1_ROOT"
 ```
@@ -27,7 +27,7 @@ df -Pk "$TYPE1_ROOT"
 用已授权的 Terminal 启动第一段。保留两个终端日志，便于区分正常退出和人为中断。
 
 ```zsh
-/usr/bin/time -l .venv/bin/python unified_pipeline.py "${type1_args[@]}" live \
+/usr/bin/time -l .venv/bin/python -m src.app_scraping.unified_pipeline "${type1_args[@]}" live \
   --run-id "$TYPE1_RUN" --start-at "$TYPE1_FIRST" --stop-at "$TYPE1_STOP" \
   --async-ocr --ocr-queue-limit 20 \
   > "$TYPE1_ROOT/segment-1.json" 2> "$TYPE1_ROOT/segment-1.log"
@@ -38,7 +38,7 @@ df -Pk "$TYPE1_ROOT"
 3. 查看原题或已确认的连续下一题。若当前停在解析位置，只向上滚至同一题的题首，以便重新确认题号及身份。若作答或翻页记录未确认，按程序诊断单独核验现场。恢复时沿用同一根目录、同一题库标识、同一运行 ID 和原范围，换用新的日志文件名：
 
 ```zsh
-/usr/bin/time -l .venv/bin/python unified_pipeline.py "${type1_args[@]}" live \
+/usr/bin/time -l .venv/bin/python -m src.app_scraping.unified_pipeline "${type1_args[@]}" live \
   --run-id "$TYPE1_RUN" --start-at "$TYPE1_FIRST" --stop-at "$TYPE1_STOP" \
   --async-ocr --ocr-queue-limit 20 \
   > "$TYPE1_ROOT/segment-2.json" 2> "$TYPE1_ROOT/segment-2.log"

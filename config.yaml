@@ -3,7 +3,7 @@ app:
   window_title: 10分鐘地產
 
 capture:
-  directory: captures
+  directory: data/captures
   wait_seconds: 1
   timeout_seconds: 15
   # null 保存整窗。填写 [左, 上, 右, 下] 时，也保存这块区域。

@@ -16,8 +16,8 @@ def main():
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     script = args.script.resolve()
-    roots = (PROJECT_ROOT / "analysis", PROJECT_ROOT / "archive" / "analysis")
-    if not script.is_file() or not any(script.is_relative_to(root) for root in roots):
+    archive = PROJECT_ROOT / "archive" / "analysis"
+    if not script.is_file() or not script.is_relative_to(archive):
         parser.error("provide a Python script in an analysis archive")
 
     if script.parent.name != "baseline" or script.name not in {"question_ocr.py", "ocr_review.py", "vision_ocr.py"}:
@@ -33,8 +33,8 @@ def main():
         with TemporaryDirectory(prefix="estate-baseline-") as directory:
             resources = Path(directory)
             (resources / BANK_SCHEMA.name).symlink_to(BANK_SCHEMA)
-            for name in ("config.yaml", "logs"):
-                (resources / name).symlink_to(PROJECT_ROOT / name)
+            (resources / "config.yaml").symlink_to(PROJECT_ROOT / "config.yaml")
+            (resources / "logs").symlink_to(PROJECT_ROOT / "data" / "logs")
             entry.__globals__["ROOT"] = resources
             return entry()
     run_path(str(script), run_name="__main__")

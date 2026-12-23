@@ -24,7 +24,7 @@ from src.app_scraping.unified_pipeline import Session
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "analysis/type2-layout-transitions"
+FIXTURE = ROOT / "archive/analysis/type2-layout-transitions"
 TABS = {"題目", "個案", "筆記", "統計"}
 
 

@@ -18,9 +18,9 @@ from src.app_scraping.pipeline_cases import Cases
 from src.app_scraping.reference_layout import VIEWER_TOP as REFERENCE_VIEWER_TOP
 
 
-ARCHIVE = Path("analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z")
-SUBSTEP2 = Path("analysis/case-reader-substep2/live-full")
-D2 = Path("analysis/type2-stability-100/run-20261223T020440Z-szdPR5")
+ARCHIVE = Path("archive/analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z")
+SUBSTEP2 = Path("archive/analysis/case-reader-substep2/live-full")
+D2 = Path("archive/analysis/type2-stability-100/run-20261223T020440Z-szdPR5")
 
 
 class EffectiveViewportTests(unittest.TestCase):

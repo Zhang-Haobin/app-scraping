@@ -19,11 +19,11 @@ from src.app_scraping.type2_question import (SafetyPause, build_reading, complet
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HISTORY = ROOT / "analysis/case-reader-substep3/terminal-runs"
+HISTORY = ROOT / "archive/analysis/case-reader-substep3/terminal-runs"
 RUN = HISTORY / "20261222T061808.384690Z"
 CACHE = RUN / "cache/case-1"
-CASE_OCR = ROOT / "analysis/case-ocr-substep4/case-1/ocr.json"
-STAGE_B = ROOT / "analysis/type2-question-substep5/stage-b/terminal-20261222T080742.500094Z"
+CASE_OCR = ROOT / "archive/analysis/case-ocr-substep4/case-1/ocr.json"
+STAGE_B = ROOT / "archive/analysis/type2-question-substep5/stage-b/terminal-20261222T080742.500094Z"
 FIXTURES = (
     (HISTORY / "20261222T061152.597006Z/A", "failure_window.png"),
     (RUN / "A", "pre_open.png"),
@@ -221,6 +221,8 @@ class Type2QuestionTests(unittest.TestCase):
 
     def test_stage_c_uses_prior_result_and_stops_after_two_verified_turns(self):
         saved = completed_question(STAGE_B, (2, 424))
+        saved["case_reference"].update(cache_dir=str(CACHE), ocr_json=str(CASE_OCR),
+                                       ocr_markdown=str(CASE_OCR.with_suffix(".md")))
         current, _ = replay(STAGE_B / "after.png", STAGE_B / "after-ocr.json", 2, self.settings, self.templates)
         trace = []
         trial = SimpleNamespace(frame=Mock(return_value="frame"), settings=self.settings, templates=self.templates,

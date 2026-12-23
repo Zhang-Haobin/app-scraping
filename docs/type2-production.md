@@ -63,4 +63,4 @@ Type 1 正式采集曾遇到分子和分母误读、选项边框拼接差异、�
 
 本轮用 Apple Vision 复跑 14 道已保存的小题，逐题对照题干、选项、答案和解析。424 题模拟通过了终点、累计审计、文件引用、三个 Sheet 的读回及重复导出。正式 424 题的采集与验收由上述脚本在本机执行。
 
-[题目实机验收](../analysis/type2-performance/stage-a-live/case2-20-29-retest-01/report.md) · [PDF 实机验收](../analysis/type2-performance/stage-b-live-case1-02/report.md) · [D2 暂停日志](../analysis/type2-stability-100/run-20261223T020440Z-szdPR5/segment-1.log)
+[题目实机验收](../archive/analysis/type2-performance/stage-a-live/case2-20-29-retest-01/report.md) · [PDF 实机验收](../archive/analysis/type2-performance/stage-b-live-case1-02/report.md) · [D2 暂停日志](../archive/analysis/type2-stability-100/run-20261223T020440Z-szdPR5/segment-1.log)

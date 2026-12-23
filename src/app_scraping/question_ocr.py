@@ -673,7 +673,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="新建的输出目录")
     parser.add_argument("--compare", action="store_true", help="同时运行逐图 OCR 对照")
     parser.add_argument("--cp950-review", type=Path, help="可选的原图核验记录，仅用于 CP950 CSV")
-    parser.add_argument("--capture-log", type=Path, default=ROOT / "logs" / "estate_scraper.log")
+    parser.add_argument("--capture-log", type=Path, default=ROOT / "data" / "logs" / "estate_scraper.log")
     parser.add_argument("--pixel-scale", type=int, default=2, choices=(1, 2, 3))
     parser.add_argument("--retry-policy", choices=("baseline", "off", "selective"), default="off")
     parser.add_argument("--retry-confidence", type=float, default=0.60, help="选择性复识的置信度阈值")

@@ -27,7 +27,7 @@ from src.app_scraping.unified_pipeline import Screen
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "analysis/type2-q311"
+FIXTURE = ROOT / "archive/analysis/type2-q311"
 
 
 @unittest.skipUnless((FIXTURE / "pdf-page-02-footer.json").is_file(), "saved q311 reference evidence is unavailable")
@@ -129,7 +129,7 @@ class Reference311Tests(unittest.TestCase):
                 cold.assert_called_once()
 
     def test_production_switches_between_saved_three_and_four_tab_type2_frames(self):
-        old = ROOT / "analysis/type2-q249/paused.png"
+        old = ROOT / "archive/analysis/type2-q249/paused.png"
         if not old.is_file():
             self.skipTest("saved four-tab q249 frame is unavailable")
         samples = ((old, "four_tabs", (249, 424), "16"),

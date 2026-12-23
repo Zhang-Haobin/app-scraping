@@ -5,18 +5,19 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from archive_fixtures import read_archived_question
 from src.app_scraping.pipeline_state import file_hash, read_json
 from src.app_scraping.type2_excel import SHEETS, portable_question, workbook_data, write_xlsx
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ACCEPTED = ROOT / "outputs/substep6a-92207b17"
+ACCEPTED = ROOT / "archive/old_exports/outputs/substep6a-92207b17"
 
 
 class PortableExportTests(unittest.TestCase):
     def test_packaged_paths_survive_relocation_and_unbundled_evidence_is_explicit(self):
         inputs = sorted((ACCEPTED / "questions").glob("*.json"))
-        records = sorted(map(read_json, inputs), key=lambda row: row["number"])
+        records = sorted(map(read_archived_question, inputs), key=lambda row: row["number"])
         self.assertEqual(len(records), 3)
         case = records[0]["case"]
         history_ocr = Path(case["ocr_dir"]) / "ocr.json"

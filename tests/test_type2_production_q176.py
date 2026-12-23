@@ -18,7 +18,7 @@ from src.app_scraping.type2_question import SafetyPause, build_reading
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "analysis/type2-q176"
+FIXTURE = ROOT / "archive/analysis/type2-q176"
 
 
 @unittest.skipUnless((FIXTURE / "verified.json").exists(), "real question 176 archive unavailable")

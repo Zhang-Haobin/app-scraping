@@ -21,7 +21,7 @@ from src.app_scraping.unified_pipeline import Screen, Session, encode
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "analysis" / "type2-navigation-replay"
+ARCHIVE = ROOT / "archive" / "analysis" / "type2-navigation-replay"
 LABELS = ("題目", "個案", "筆記", "統計")
 
 

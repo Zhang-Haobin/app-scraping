@@ -330,7 +330,7 @@ class NavigationTests(unittest.TestCase):
                     wait_for_viewer(reader, None, view, candidate())
 
     def test_real_question_2_with_footer_next_button_detects_five_options(self):
-        evidence = Path("analysis/case-reader-substep3/terminal-runs/20261222T061152.597006Z/A")
+        evidence = Path("archive/analysis/case-reader-substep3/terminal-runs/20261222T061152.597006Z/A")
         image = Image.open(evidence / "failure_window.png")
         ocr = json.loads((evidence / "pre_open_snapshot.json").read_text(encoding="utf-8"))["question"]["ocr"]
         # Both with explicit footer exclusion AND without (column alignment alone excludes the footer bar).

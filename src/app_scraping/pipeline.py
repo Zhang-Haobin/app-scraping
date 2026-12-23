@@ -431,7 +431,7 @@ def main():
     parser.add_argument("--captures", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--legacy-captures", action="store_true", help="仅对已核验完成的历史批次启用")
-    parser.add_argument("--capture-log", type=Path, default=ROOT / "logs" / "estate_scraper.log")
+    parser.add_argument("--capture-log", type=Path, default=ROOT / "data" / "logs" / "estate_scraper.log")
     parser.add_argument("--cp950-review", type=Path)
     parser.add_argument("--interval", type=float, default=0, help="离线提交间隔，单位为秒")
     parser.add_argument("--simulate-counter", action="store_true", help="从原图在主线程执行题号 Vision")

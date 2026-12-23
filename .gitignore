@@ -4,10 +4,12 @@ __pycache__/
 .DS_Store
 /.venv/
 
-# 本地运行数据、正式交付、历史证据及兼容链接
+# 本地运行数据、正式交付及历史证据
 /data
 /delivery
 /archive
+
+# 旧检出目录的本地资料
 /outputs
 /analysis
 /captures

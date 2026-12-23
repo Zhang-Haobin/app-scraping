@@ -17,7 +17,7 @@ from src.app_scraping.unified_pipeline import Screen
 
 ROOT = Path(__file__).resolve().parents[1]
 PROD = ROOT / "data/production/eaqe/production/type1"
-D1 = ROOT / "analysis/type1-stability-100/run-20261223T013541Z-SuC6oK/eaqe/stability-100/type1"
+D1 = ROOT / "archive/analysis/type1-stability-100/run-20261223T013541Z-SuC6oK/eaqe/stability-100/type1"
 
 
 def ocr(*text):
@@ -104,10 +104,10 @@ class CounterEvidenceTests(unittest.TestCase):
             with self.subTest(result=result), self.assertRaisesRegex(Pause, "counter identity unconfirmed"):
                 verifier.verify(self.new, Mock(return_value=result), expected={(101, 970)})
 
-    @unittest.skipUnless((ROOT / "analysis/type1-production-970-final/question-969-next-probe.png").is_file(),
+    @unittest.skipUnless((ROOT / "archive/analysis/type1-production-970-final/question-969-next-probe.png").is_file(),
                          "question 969 pause screenshot unavailable")
     def test_question_969_uses_alternate_crop_when_current_read_is_wrong(self):
-        frame = self.frame(ROOT / "analysis/type1-production-970-final/question-969-next-probe.png")
+        frame = self.frame(ROOT / "archive/analysis/type1-production-970-final/question-969-next-probe.png")
         verifier = CounterVerifier(self.previous.scope)
         verifier.reference = locate(self.old).evidence(970)
         reader = Mock(side_effect=[ocr("696"), ocr("969 /")])
