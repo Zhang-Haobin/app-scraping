@@ -8,7 +8,7 @@ from PIL import Image, ImageChops
 import Quartz
 import pyautogui
 
-from practice_capture import PracticeCapture, activate_practice_app
+from .practice_capture import PracticeCapture, activate_practice_app
 
 
 LOG = logging.getLogger("estate_scraper")

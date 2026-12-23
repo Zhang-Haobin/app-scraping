@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from atomic_files import atomic_json
-import pipeline
-from practice_trial import Trial, collect_trial
-from question_ocr import empty_record
+from src.app_scraping.atomic_files import atomic_json
+from src.app_scraping import pipeline
+from src.app_scraping.practice_trial import Trial, collect_trial
+from src.app_scraping.question_ocr import empty_record
 
 
 class PipelineTests(unittest.TestCase):
@@ -24,11 +24,11 @@ class PipelineTests(unittest.TestCase):
         self.captures.mkdir()
         self.output = self.root / "ocr"
         self.calls = []
-        stack.enter_context(patch("pipeline.objc.autorelease_pool", side_effect=nullcontext))
-        stack.enter_context(patch("pipeline.make_request"))
+        stack.enter_context(patch("src.app_scraping.pipeline.objc.autorelease_pool", side_effect=nullcontext))
+        stack.enter_context(patch("src.app_scraping.pipeline.make_request"))
         pipeline.make_request.return_value.revision.return_value = 3
-        stack.enter_context(patch("pipeline.load_templates"))
-        stack.enter_context(patch("pipeline.process_question", side_effect=self.recognize))
+        stack.enter_context(patch("src.app_scraping.pipeline.load_templates"))
+        stack.enter_context(patch("src.app_scraping.pipeline.process_question", side_effect=self.recognize))
 
     def capture(self, sequence, *, commit=True, second_frame=False):
         folder = self.captures / f"question-{sequence:03d}"
@@ -106,7 +106,7 @@ class PipelineTests(unittest.TestCase):
             worker.submit(*bad)
             worker.submit(*third)
 
-        with patch("pipeline.process_question", side_effect=recognize), self.assertLogs("estate_scraper"):
+        with patch("src.app_scraping.pipeline.process_question", side_effect=recognize), self.assertLogs("estate_scraper"):
             result = self.run_pipeline(produce)
         self.assertEqual([item["test_content"] for item in pipeline.read_json(result / "questions.json")],
                          ["question-001", "question-003"])
@@ -139,7 +139,7 @@ class PipelineTests(unittest.TestCase):
             fail.set()
             worker.submit(*captured[21])
 
-        with patch("pipeline.atomic_json", side_effect=failing_write):
+        with patch("src.app_scraping.pipeline.atomic_json", side_effect=failing_write):
             with self.assertRaisesRegex(RuntimeError, "injected disk write failure"):
                 self.run_pipeline(produce)
         self.assertEqual(self.reports()[-1]["queue_peak"], 20)
@@ -164,7 +164,7 @@ class PipelineTests(unittest.TestCase):
             worker.submit(*requested)
             self.assertTrue(entered.wait(5))
 
-        with patch("pipeline.process_question", side_effect=stalled):
+        with patch("src.app_scraping.pipeline.process_question", side_effect=stalled):
             try:
                 with self.assertRaisesRegex(RuntimeError, "长时间无进展"):
                     self.run_pipeline(produce, stall_seconds=0.25)
@@ -184,13 +184,13 @@ class PipelineTests(unittest.TestCase):
                 self.run_pipeline()
 
     def test_low_disk_refuses_before_producing(self):
-        with patch("pipeline.disk_usage", return_value=type("Usage", (), {"free": 0})()):
+        with patch("src.app_scraping.pipeline.disk_usage", return_value=type("Usage", (), {"free": 0})()):
             with self.assertRaisesRegex(RuntimeError, "可用空间"):
                 self.run_pipeline(lambda worker: self.fail("producer must not run"))
 
     def test_high_memory_refuses_before_producing(self):
         peak = 10_001 * (pipeline.MIB if pipeline.sys.platform == "darwin" else 1024)
-        with patch("pipeline.resource.getrusage", return_value=SimpleNamespace(ru_maxrss=peak)):
+        with patch("src.app_scraping.pipeline.resource.getrusage", return_value=SimpleNamespace(ru_maxrss=peak)):
             with self.assertRaisesRegex(RuntimeError, "进程内存峰值"):
                 self.run_pipeline(lambda worker: self.fail("producer must not run"))
 
@@ -210,7 +210,7 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(metadata["capture_complete"])
             events.append(f"ready-{metadata['sequence']}")
 
-        with patch("practice_trial.Trial") as trial, patch("practice_trial.read_optional_counter",
+        with patch("src.app_scraping.practice_trial.Trial") as trial, patch("src.app_scraping.practice_trial.read_optional_counter",
                                                           side_effect=[(1, 2), (2, 2)]):
             trial.return_value.starting_frame.return_value = (frame, None)
             trial.return_value.wait_for_next.return_value = (frame, None)
@@ -233,7 +233,7 @@ class PipelineTests(unittest.TestCase):
         trial.scroll_plan = lambda frame: (80, 60)
         trial.scroll_frame = scroll
         folder = self.captures / "question-001"
-        with patch("practice_trial.Explanation") as explanation:
+        with patch("src.app_scraping.practice_trial.Explanation") as explanation:
             explanation.return_value.complete.side_effect = [False, False, True]
             final, images, pairs = trial.save_question(first, None, 1, folder)
         self.assertIs(final, end)

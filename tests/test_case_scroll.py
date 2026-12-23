@@ -8,8 +8,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from case_reader import Paper
-from case_scroll import Navigator, Profile, View, measure_shift, plan_move, select_profile
+from src.app_scraping.case_reader import Paper
+from src.app_scraping.case_scroll import Navigator, Profile, View, measure_shift, plan_move, select_profile
 
 
 class CaseScrollTests(unittest.TestCase):

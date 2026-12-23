@@ -6,14 +6,14 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from case_navigation import Detection
-from ocr_risk import summarize, type2_passes
-from pipeline_cases import Cases
-from pipeline_state import Ledger, Pause, Scope, file_hash, read_json
-from question_ocr import empty_record
-from type2_excel import cell_text, export_mode
-from unified_pipeline import Screen, Session
-from unified_replay import normalize_result
+from src.app_scraping.case_navigation import Detection
+from src.app_scraping.ocr_risk import summarize, type2_passes
+from src.app_scraping.pipeline_cases import Cases
+from src.app_scraping.pipeline_state import Ledger, Pause, Scope, file_hash, read_json
+from src.app_scraping.question_ocr import empty_record
+from src.app_scraping.type2_excel import cell_text, export_mode
+from src.app_scraping.unified_pipeline import Screen, Session
+from src.app_scraping.unified_replay import normalize_result
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -80,7 +80,7 @@ class Driver:
                                 legacy_metadata={})
 
     def case_for(self, store, screen):
-        from pipeline_cases import CaseVersion
+        from src.app_scraping.pipeline_cases import CaseVersion
         self.case_requests.append(screen.case_number)
         uid = store.ledger.scope.case_uid(screen.case_number)
         base = store.ledger.root / "cases" / uid
@@ -191,7 +191,7 @@ class StateTests(unittest.TestCase):
                 try:
                     def output(path, records, review):
                         (path / "questions.csv").write_text("\n".join(row["uid"] for row in records))
-                    with patch("type2_excel.export_type1", side_effect=output) as write:
+                    with patch("src.app_scraping.type2_excel.export_type1", side_effect=output) as write:
                         with self.assertRaises(Crash):
                             export_mode(ledger, reserve_mib=0, fault=interruption(point))
                         first = export_mode(ledger, reserve_mib=0)
@@ -210,7 +210,7 @@ class StateTests(unittest.TestCase):
             session = Session(root, self.scope, "type1", "session", d, diagnostic_files=1)
             try:
                 for _ in range(2):
-                    with patch("unified_pipeline.check_space", side_effect=Pause("disk full")), self.assertRaises(Pause):
+                    with patch("src.app_scraping.unified_pipeline.check_space", side_effect=Pause("disk full")), self.assertRaises(Pause):
                         session.run(2)
                 self.assertFalse(d.answers)
                 self.assertEqual(len(list(root.glob("bank/2026/type1/diagnostics/*.json"))), 1)

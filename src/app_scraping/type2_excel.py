@@ -11,9 +11,9 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from atomic_files import atomic_json
-from case_ocr import markdown
-from pipeline_state import Pause, check_space, digest, file_hash, lock, no_fault, publish, read_json, verify_bundle
+from .atomic_files import atomic_json
+from .case_ocr import markdown
+from .pipeline_state import Pause, check_space, digest, file_hash, lock, no_fault, publish, read_json, verify_bundle
 
 
 SHEETS = {
@@ -41,7 +41,7 @@ def version_key(case):
     return f"{case['capture']}:{case['ocr']}"
 
 
-def case_rows(out, case):
+def case_rows(out, case, *, include_evidence=False):
     uid, version = case["uid"], version_key(case)
     destination = Path("cases") / uid / case["capture"] / case["ocr"]
     capture, ocr = Path(case["capture_dir"]), Path(case["ocr_dir"])
@@ -58,6 +58,18 @@ def case_rows(out, case):
     for name in ("ocr.json", "ocr.md"):
         copyfile(ocr / name, bundle / name)
     copyfile(capture / "manifest.json", bundle / "manifest.json")
+    if include_evidence:
+        for entry in captured["pages"]:
+            directory = Path(entry["path"])
+            for name, expected_hash in entry["files_sha256"].items():
+                if name == "page.png":
+                    continue
+                source = (capture / directory / name).resolve(strict=True)
+                if not source.is_relative_to(capture.resolve()) or file_hash(source) != expected_hash:
+                    raise Pause(f"referenced case evidence changed: {source}")
+                target = bundle / directory / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                copyfile(source, target)
     cases = [uid, case["number"], data["case_label"], version, len(data["pages"]), (destination / "manifest.json").as_posix(),
              data["identity"]["status"], "complete", sum(len(p["needs_review"]) for p in data["pages"]),
              (destination / "ocr.json").as_posix(), (destination / "ocr.md").as_posix(), (destination / "pages").as_posix()]
@@ -117,7 +129,7 @@ def portable_question(result, case_row, historical_question=None):
     return exported
 
 
-def workbook_data(out, records, question_origins=None):
+def workbook_data(out, records, question_origins=None, *, include_case_evidence=False):
     tables = {sheet: [list(columns)] for sheet, columns in SHEETS.items()}
     seen = {}
     case_index = {}
@@ -128,7 +140,7 @@ def workbook_data(out, records, question_origins=None):
         key = case["uid"], version_key(case)
         if key not in seen:
             seen[key] = case
-            values, pages = case_rows(out, case)
+            values, pages = case_rows(out, case, include_evidence=include_case_evidence)
             case_index[key] = values
             tables["Cases"].append(values)
             tables["Case_Pages"].extend(pages)
@@ -148,19 +160,24 @@ def workbook_data(out, records, question_origins=None):
     return tables
 
 
-def write_xlsx(out, data):
+def spreadsheet_runtime():
     runtime = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node"
-    node = os.getenv("ESTATE_NODE", str(runtime / "bin/node"))
+    node = Path(os.getenv("ESTATE_NODE", str(runtime / "bin/node")))
     packages = Path(os.getenv("ESTATE_NODE_MODULES", str(runtime / "node_modules")))
-    if not Path(node).is_file() or not packages.is_dir():
+    if not node.is_file() or not packages.is_dir():
         raise Pause("set ESTATE_NODE and ESTATE_NODE_MODULES to the configured spreadsheet runtime")
+    return node.resolve(), packages.resolve()
+
+
+def write_xlsx(out, data):
+    node, packages = spreadsheet_runtime()
     with TemporaryDirectory(dir=out, prefix=".builder-") as temp:
         temp = Path(temp)
-        (temp / "node_modules").symlink_to(packages.resolve(), target_is_directory=True)
+        (temp / "node_modules").symlink_to(packages, target_is_directory=True)
         copyfile(Path(__file__).with_suffix(".mjs"), temp / "export.mjs")
         atomic_json(temp / "rows.json", data)
         workbook = temp / "Type2.xlsx"
-        proc = subprocess.run([node, str(temp / "export.mjs"), str(temp / "rows.json"), str(workbook)],
+        proc = subprocess.run([str(node), str(temp / "export.mjs"), str(temp / "rows.json"), str(workbook)],
                               capture_output=True, text=True, timeout=150)
         if proc.returncode:
             raise Pause(f"Excel generation failed: {proc.stderr.strip()}")
@@ -202,16 +219,17 @@ def verify_xlsx(path, data):
 
 
 def export_type1(out, records, review):
-    from question_ocr import ROOT, load_cp950_review, load_schema, write_outputs
+    from .paths import BANK_SCHEMA
+    from .question_ocr import load_cp950_review, load_schema, write_outputs
     records = [(row["legacy_record"], row["legacy_metadata"]) for row in records]
     revisions = {meta.get("vision_revision") for _, meta in records}
     if len(revisions) != 1:
         raise Pause("Type 1 export cannot mix Vision revisions")
-    write_outputs(out, records, load_schema(ROOT / "大牌題庫.csv"), revisions.pop(), load_cp950_review(review))
+    write_outputs(out, records, load_schema(BANK_SCHEMA), revisions.pop(), load_cp950_review(review))
 
 
 def compatibility_csv(out, rows, type_value, batch):
-    from question_ocr import COLUMNS, cp950_issues, empty_record, write_csv
+    from .question_ocr import COLUMNS, cp950_issues, empty_record, write_csv
     converted, links = [], []
     for number, item in enumerate(rows, 2):
         record = empty_record()

@@ -11,10 +11,11 @@ import numpy as np
 from PIL import Image, ImageDraw
 import yaml
 
-from case_navigation import Detection
-from ocr_layout import load_templates
-from type2_question import (SafetyPause, build_reading, completed_question, continue_questions, explanation_probe,
-                            explanation_region, replay, require_question, resolve_case, review_notes, verify_transition)
+from src.app_scraping.case_navigation import Detection
+from src.app_scraping.ocr_layout import load_templates
+from src.app_scraping.type2_question import (SafetyPause, build_reading, completed_question, continue_questions, explanation_probe,
+                            explanation_region, read_before, replay, require_question, resolve_case, review_notes,
+                            verify_answered_question, verify_transition)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,7 +76,7 @@ class Type2QuestionTests(unittest.TestCase):
 
     def test_answer_marker_numpy_boolean_can_be_serialized(self):
         original, raw = self.samples[0]
-        with patch("type2_question.ImageView.answer_marker_visible", return_value=np.bool_(True)):
+        with patch("src.app_scraping.type2_question.ImageView.answer_marker_visible", return_value=np.bool_(True)):
             reading = build_reading([original.frames[0].path], [raw], 2, self.settings, self.templates)
         self.assertIs(reading.answered, True)
         self.assertIs(json.loads(json.dumps(reading.summary()))["answered"], True)
@@ -169,6 +170,27 @@ class Type2QuestionTests(unittest.TestCase):
             self.assertEqual(len(reading.option_spans), 5)
             self.assertEqual(len(reading.summary()["stem_lines"]), 1)
 
+    def test_long_option_preview_must_complete_before_capture_and_can_rebuild_on_resume(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            top, extra = (root / name for name in ("window.png", "options-01.png"))
+            first, second = self.viewport(top, 1020), self.viewport(extra, 1020, 340)
+            pairs = [{"shift_points": 170, "overlap": 1 - 340 / (1020 - 358)}]
+            (root / "ocr.json").write_text(json.dumps(first))
+            (root / "options-01.json").write_text(json.dumps(second))
+            (root / "options.json").write_text(json.dumps({"pairs": pairs}))
+            reading, _, scrolled = read_before(root, 2, self.settings, self.templates)
+            narrow = build_reading([top], [first], 2, self.settings, self.templates)
+            self.assertTrue(scrolled and reading.complete_options)
+            self.assertEqual(reading.summary()["visible_options"], list("ABCDE"))
+            self.assertFalse(narrow.complete_options)
+            with self.assertRaisesRegex(SafetyPause, "post_answer_question_mismatch"):
+                verify_answered_question(reading, narrow, (3, 424), self.reference)
+            verify_answered_question(reading, narrow, (3, 424), self.reference, allow_partial=True)
+            self.assertFalse(narrow.complete_options)
+            with self.assertRaisesRegex(SafetyPause, "correct_answer_mark_unconfirmed"):
+                verify_answered_question(reading, reading, (3, 424), self.reference, allow_partial=True)
+
     def test_unanswered_reading_does_not_treat_precision_placeholder_as_explanation(self):
         reading, _ = self.samples[1]
         probe = explanation_probe(reading, 2)
@@ -193,7 +215,7 @@ class Type2QuestionTests(unittest.TestCase):
             completed_question(STAGE_B, (3, 424))
 
     def test_invalid_stage_c_limit_stops_before_live_session(self):
-        with patch("type2_question.open_trial") as start, self.assertRaisesRegex(SafetyPause, "invalid_two_question_limit"):
+        with patch("src.app_scraping.type2_question.open_trial") as start, self.assertRaisesRegex(SafetyPause, "invalid_two_question_limit"):
             continue_questions({}, Path("/unused"), STAGE_B, (2, 424), (5, 424), {})
         start.assert_not_called()
 
@@ -223,15 +245,15 @@ class Type2QuestionTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as temp,
-            patch("type2_question.open_trial", return_value=(trial, 2, {})),
-            patch("type2_question.make_request"),
-            patch("type2_question.read_screen", return_value=current),
-            patch("type2_question.resolve_case", return_value=self.reference),
-            patch("type2_question.secondary_identity", return_value={"matches": True}),
-            patch("type2_question.turn_page", side_effect=turn),
-            patch("type2_question.wait_next_question", side_effect=(self.samples[1][0], self.samples[2][0])),
-            patch("type2_question.collect_answer", side_effect=finish),
-            patch("type2_question.completed_question", side_effect=validate),
+            patch("src.app_scraping.type2_question.open_trial", return_value=(trial, 2, {})),
+            patch("src.app_scraping.type2_question.make_request"),
+            patch("src.app_scraping.type2_question.read_screen", return_value=current),
+            patch("src.app_scraping.type2_question.resolve_case", return_value=self.reference),
+            patch("src.app_scraping.type2_question.secondary_identity", return_value={"matches": True}),
+            patch("src.app_scraping.type2_question.turn_page", side_effect=turn),
+            patch("src.app_scraping.type2_question.wait_next_question", side_effect=(self.samples[1][0], self.samples[2][0])),
+            patch("src.app_scraping.type2_question.collect_answer", side_effect=finish),
+            patch("src.app_scraping.type2_question.completed_question", side_effect=validate),
         ):
             root = Path(temp)
             report = {"next_click_count": 0}

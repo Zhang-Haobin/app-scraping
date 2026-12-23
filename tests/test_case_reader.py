@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
-from case_reader import CaseCapture, find_paper, footer_numbers
+from src.app_scraping.case_reader import CaseCapture, find_paper, footer_numbers
 
 
 def reading(text, confidence=0.6):
@@ -47,7 +47,7 @@ class CaseReaderTests(unittest.TestCase):
             source = output / "input.png"
             draw_window(source, (85, 210, 776, 699), 25)
             session = CaseCapture(output, "case", 2)
-            with patch("case_reader.recognize_pixels", return_value=reading("第2頁，共2頁 PAGE 2 OF 2")) as ocr:
+            with patch("src.app_scraping.case_reader.recognize_pixels", return_value=reading("第2頁，共2頁 PAGE 2 OF 2")) as ocr:
                 session.observe(source, 168, 1, 0, None)
                 session.observe(source, 168, 1, 0.2, None)
                 ocr.assert_not_called()
@@ -60,7 +60,7 @@ class CaseReaderTests(unittest.TestCase):
             (output / "manifest.json").unlink()
             resumed = CaseCapture(output, "case", 2)
             self.assertEqual(resumed.missing, [1])
-            with patch("case_reader.recognize_pixels", return_value=reading("第1頁，共2頁 PAGE 1 OF 2")) as ocr:
+            with patch("src.app_scraping.case_reader.recognize_pixels", return_value=reading("第1頁，共2頁 PAGE 1 OF 2")) as ocr:
                 resumed.observe(source, 168, 1, 0, None)
                 resumed.observe(source, 168, 1, 0.6, None)
                 ocr.assert_not_called()
@@ -79,7 +79,7 @@ class CaseReaderTests(unittest.TestCase):
             source = output / "input.png"
             draw_window(source, (85, 210, 776, 699), 25)
             session = CaseCapture(output, "case", 2)
-            with patch("case_reader.recognize_pixels", return_value=reading("第1頁，共3頁 PAGE 1 OF 3")) as ocr:
+            with patch("src.app_scraping.case_reader.recognize_pixels", return_value=reading("第1頁，共3頁 PAGE 1 OF 3")) as ocr:
                 session.observe(source, 168, 1, 0, None)
                 with self.assertRaisesRegex(ValueError, "校验值"):
                     session.observe(source, 168, 1, 0.6, None)
@@ -96,7 +96,7 @@ class CaseReaderTests(unittest.TestCase):
             session = CaseCapture(output, "case", None)
             self.assertFalse(session.complete)
             self.assertIsNone(session.missing)
-            with patch("case_reader.recognize_pixels", return_value=reading("第1頁，共3頁 PAGE 1 OF 3")):
+            with patch("src.app_scraping.case_reader.recognize_pixels", return_value=reading("第1頁，共3頁 PAGE 1 OF 3")):
                 session.observe(source, 168, 1, 0, None)
                 session.observe(source, 168, 1, 0.6, None)
             self.assertEqual(session.missing, [2, 3])

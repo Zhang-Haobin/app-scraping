@@ -8,13 +8,13 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
-from atomic_files import atomic_json
-from case_navigation import (Detection, NavigationError, VerifiedCache, close_and_verify, compare_snapshots,
+from src.app_scraping.atomic_files import atomic_json
+from src.app_scraping.case_navigation import (Detection, NavigationError, VerifiedCache, close_and_verify, compare_snapshots,
                              detect_case, name_matches, option_ink_matches, snapshot, verify_identity,
                              verify_returned_question, wait_for_viewer)
-from case_reader import VerifiedPage, page_digest
-from case_scroll import Navigator, Profile, View
-from estate_scraper import Window
+from src.app_scraping.case_reader import VerifiedPage, page_digest
+from src.app_scraping.case_scroll import Navigator, Profile, View
+from src.app_scraping.estate_scraper import Window
 
 
 NAME = "長橋物業公司查冊及業主資料個案"
@@ -257,9 +257,9 @@ class NavigationTests(unittest.TestCase):
             raw.save(source)
             view = View(np.asarray(raw.convert("L")), 168, 1)
             reader = SimpleNamespace(source=source, stable=lambda previous=None: view, window=window)
-            with patch("case_navigation.ocr_region", return_value=pdf(NAME)), patch(
-                "case_navigation.viewer_close_button", return_value=(800, 130, 820, 150)
-            ), patch("case_navigation.press_close") as pressed:
+            with patch("src.app_scraping.case_navigation.ocr_region", return_value=pdf(NAME)), patch(
+                "src.app_scraping.case_navigation.viewer_close_button", return_value=(800, 130, 820, 150)
+            ), patch("src.app_scraping.case_navigation.press_close") as pressed:
                 with self.assertRaisesRegex(NavigationError, "pdf_viewer_still_open"):
                     close_and_verify(reader, None, before, root, 130)
             self.assertEqual(pressed.call_count, 2)
@@ -285,9 +285,9 @@ class NavigationTests(unittest.TestCase):
                 return View(np.asarray(frame.convert("L")), 168, 1)
 
             reader = SimpleNamespace(source=source, stable=stable, window=window)
-            with patch("case_navigation.ocr_region", return_value=pdf(NAME)), patch(
-                "case_navigation.viewer_close_button", return_value=(800, 130, 820, 150)
-            ), patch("case_navigation.press_close") as pressed, patch("case_navigation.recognize_image", return_value=ocr):
+            with patch("src.app_scraping.case_navigation.ocr_region", return_value=pdf(NAME)), patch(
+                "src.app_scraping.case_navigation.viewer_close_button", return_value=(800, 130, 820, 150)
+            ), patch("src.app_scraping.case_navigation.press_close") as pressed, patch("src.app_scraping.case_navigation.recognize_image", return_value=ocr):
                 result = close_and_verify(reader, None, before, root, 130)
             self.assertEqual(pressed.call_count, 2)
             self.assertTrue(result["passed"])
@@ -321,10 +321,10 @@ class NavigationTests(unittest.TestCase):
             raw.save(source)
             view = View(np.asarray(raw.convert("L")), 168, 1)
             reader = SimpleNamespace(source=source, stable=lambda previous=None: view)
-            with patch("case_navigation.paper_positions", return_value=[]), patch(
-                "case_navigation.ocr_region", return_value=pdf(NAME)
-            ), patch("case_navigation.viewer_close_button", return_value=(800, 130, 820, 150)), patch(
-                "case_navigation.time.monotonic", side_effect=[0.0, 0.1, 8.0]
+            with patch("src.app_scraping.case_navigation.paper_positions", return_value=[]), patch(
+                "src.app_scraping.case_navigation.ocr_region", return_value=pdf(NAME)
+            ), patch("src.app_scraping.case_navigation.viewer_close_button", return_value=(800, 130, 820, 150)), patch(
+                "src.app_scraping.case_navigation.time.monotonic", side_effect=[0.0, 0.1, 8.0]
             ):
                 with self.assertRaisesRegex(NavigationError, "缩放"):
                     wait_for_viewer(reader, None, view, candidate())

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from pipeline_state import file_hash, read_json
-from type2_excel import SHEETS, portable_question, workbook_data, write_xlsx
+from src.app_scraping.pipeline_state import file_hash, read_json
+from src.app_scraping.type2_excel import SHEETS, portable_question, workbook_data, write_xlsx
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,8 +87,8 @@ class PortableExportTests(unittest.TestCase):
                     (target.parent / name).write_text("internal")
                 return SimpleNamespace(returncode=0, stderr="")
             with (patch.dict("os.environ", {"ESTATE_NODE": str(fake_node), "ESTATE_NODE_MODULES": str(packages)}),
-                  patch("type2_excel.subprocess.run", side_effect=build),
-                  patch("type2_excel.verify_xlsx") as checked):
+                  patch("src.app_scraping.type2_excel.subprocess.run", side_effect=build),
+                  patch("src.app_scraping.type2_excel.verify_xlsx") as checked):
                 write_xlsx(out, {})
             checked.assert_called_once()
             self.assertEqual([p.name for p in out.iterdir()], ["Type2.xlsx"])

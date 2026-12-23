@@ -7,10 +7,10 @@ from shutil import copy2
 
 from PIL import Image
 
-from atomic_files import atomic_json
-from case_navigation import Detection
-from ocr_risk import footer_event, summarize, type2_passes
-from pipeline_state import Pause, component, digest, read_json
+from .atomic_files import atomic_json
+from .case_navigation import Detection
+from .ocr_risk import footer_event, summarize, type2_passes
+from .pipeline_state import Pause, component, digest, read_json
 
 
 def normalize_result(screen, record, risk, case=None, **extra):
@@ -48,7 +48,7 @@ class Replay:
         return self.rows[self.progress()["index"]]
 
     def observe(self):
-        from unified_pipeline import Screen
+        from .unified_pipeline import Screen
         row = self.item
         return Screen(self.scope, row["kind"], row["number"], row["total"], row["fingerprint"],
                       row.get("already_answered", False) or row["number"] in self.progress()["answers"],
@@ -89,7 +89,7 @@ class Replay:
     def capture(self, screen, destination):
         source = self.source(self.item["directory"])
         if screen.kind == "type2":
-            from type2_question import completed_question
+            from .type2_question import completed_question
             result = completed_question(source, (screen.number, screen.total))
             for name in [*result["screenshots"], "before-ocr.json", "after-ocr.json", "run.json", "question.json"]:
                 copy2(source / name, destination / name)
@@ -137,13 +137,13 @@ class Replay:
 
     @staticmethod
     def case_ocr_hash(case):
-        from pipeline_state import file_hash
+        from .pipeline_state import file_hash
         return file_hash(Path(case["ocr_dir"]) / "ocr.json")
 
     def recognize_type1(self, capture, screen):
-        from ocr_layout import capture_overlap_hints, load_templates
-        from question_ocr import process_question
-        from vision_ocr import make_request
+        from .ocr_layout import capture_overlap_hints, load_templates
+        from .question_ocr import process_question
+        from .vision_ocr import make_request
 
         metadata = read_json(capture / "metadata.json")
         scale = int(metadata["pixel_scale"])

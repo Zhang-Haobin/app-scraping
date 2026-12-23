@@ -15,7 +15,7 @@ from PIL import Image
 import Quartz
 import Vision
 
-from atomic_files import atomic_json
+from .atomic_files import atomic_json
 
 
 LOG = logging.getLogger("estate_scraper")
@@ -49,6 +49,7 @@ class QuestionContent:
     stem: np.ndarray
     options: tuple[np.ndarray, ...]
     options_bottom: int
+    option_a_y: float | None = None
 
 
 def text_mask(gray):
@@ -167,7 +168,15 @@ class Frame:
                 text_mask(body[y + 5:end - 5, 42:-49])
                 for y, end in option_cards if end < body.shape[0]
             )
-        return QuestionContent(stem, options, top + option_cards[-1][1])
+        return QuestionContent(stem, options, top + option_cards[-1][1], top + badge_y)
+
+    def main_scroll_point(self, content):
+        # When a long reference panel pushes A down, the center of the window
+        # can belong to a nested scroll view. Aim above the option in the stem.
+        middle = (self.top + self.footer_top) / 2
+        if content.option_a_y is not None and middle < content.option_a_y < self.bottom:
+            return round(self.left + 0.78 * (self.right - self.left)), round(content.option_a_y - 66)
+        return None
 
     def option_a(self):
         return template_position(
@@ -183,14 +192,14 @@ class Frame:
             self.explanation_title_visible(top, stop) for top, stop in self.explanation_bands()
         )
 
-    def answer_marker_visible(self):
+    def answer_marker_visible(self, *, correct_only=False):
         # The check and cross appear at the right edge of an option.
         red, green, blue = np.moveaxis(
             self.rgb[self.top + 65:self.bottom, self.right - 38:self.right - 19].astype(np.int16), -1, 0
         )
         correct = (green >= 115) & (green - red >= 65) & (green - blue >= 11)
         incorrect = (red >= 170) & (red - green >= 60) & (red - blue >= 45)
-        return np.count_nonzero(correct | incorrect) >= 24
+        return np.count_nonzero(correct if correct_only else correct | incorrect) >= 24
 
     def next_button(self):
         if not self.next_enabled:
@@ -235,6 +244,20 @@ class Frame:
             text = self.gray[top + 36:end, self.left + 11:self.right - 11]
             return title_visible and np.count_nonzero(text < 145) >= 12
         return self.bottom - options_bottom <= 50
+
+    def answered_question_ready(self, previous):
+        if not self.answer_marker_visible():
+            return False
+        content = self.question_content()
+        if content is None or not same_text(previous.stem, content.stem):
+            return False
+        if self.explanation_ready(content.options_bottom):
+            return True
+        # A tall reference panel can keep the entire explanation out of view.
+        # An enabled Next button and the same visibly answered stem allow the
+        # capture loop to scroll from the original top frame.
+        return self.next_enabled and not any(top >= content.options_bottom
+                                             for top, _ in self.explanation_bands())
 
     def white_below(self, row):
         # A visible white gap proves the grey panel ends inside the viewport.
@@ -412,11 +435,8 @@ class Trial:
         try:
             while True:
                 frame = self.frame()
-                if frame.answer_marker_visible():
-                    content = frame.question_content()
-                    if (content is not None and same_text(previous.stem, content.stem)
-                            and frame.explanation_ready(content.options_bottom) and time.monotonic() <= deadline):
-                        return frame
+                if frame.answered_question_ready(previous) and time.monotonic() <= deadline:
+                    return frame
                 if not wait_for_probe(deadline, ANSWER_POLL_DELAY):
                     raise RuntimeError("作答结果检测超时，无法确认当前题的答案标记和解析。")
                 retries += 1
@@ -471,16 +491,25 @@ class Trial:
                     return None
                 raise RuntimeError("滚动后无法可靠确认正向位移和画面重叠。")
 
-    def scroll_frame(self, previous, distance):
-        self.practice.scroll(distance)
+    def scroll_frame(self, previous, distance, *, point=None):
+        placement = {"point": point} if point is not None else {}
+        self.practice.scroll(distance, **placement)
         result = self.wait_for_scroll(previous, expected=distance)
         if result is None:
             LOG.warning("Quartz 后确认内容位移为 0，改用 PyAutoGUI 向下滚轮 2 格。")
-            self.practice.scroll(2, method="pyautogui")
+            self.practice.scroll(2, method="pyautogui", **placement)
             result = self.wait_for_scroll(previous)
+            if result is None and point is not None:
+                step = min(distance, 145, round(point[1] - previous.top - 2))
+                if step > 0:
+                    LOG.warning("主内容滚轮位移为 0，从题干发起短拖动 %d 逻辑点。", step)
+                    self.practice.scroll(step, method="drag", **placement)
+                    result = self.wait_for_scroll(previous)
+                    if result is not None:
+                        LOG.info("题干短拖动实测位移 %d 逻辑点", result[1])
             if result is None:
-                raise RuntimeError("Quartz 和 PyAutoGUI 后均确认内容位移为 0。")
-            LOG.info("PyAutoGUI 实测位移 %d 逻辑点", result[1])
+                raise RuntimeError("可用的滚动方式均确认内容位移为 0。")
+            LOG.info("备用滚动实测位移 %d 逻辑点", result[1])
         else:
             LOG.info("Quartz 请求 %d 滚动单位，实测位移 %d 逻辑点", distance, result[1])
 
@@ -493,7 +522,7 @@ class Trial:
         correction = shift - min(target, limit)
         if correction > 0:
             LOG.warning("滚动重叠仅 %.1f%%，尝试向上回滚 %d 逻辑点。", 100 * overlap, correction)
-            self.practice.scroll(-correction)
+            self.practice.scroll(-correction, **placement)
             recovered = self.wait_for_scroll(previous, below=shift)
             if recovered is not None:
                 recovered_frame, recovered_shift = recovered
@@ -519,6 +548,7 @@ class Trial:
         index = 1
         supplements = []
         pending = self.scratch.with_name("previous-probe.png")
+        stem_point = current.main_scroll_point(content) if content is not None else None
         self.publish(folder, index)
         if explanation.complete(current, offset):
             return current, index, supplements
@@ -529,7 +559,13 @@ class Trial:
             desired, step_limit = self.scroll_plan(saved_frame)
             distance = min(step_limit, max(1, desired - (offset - saved_offset)))
             try:
-                next_frame, shift = self.scroll_frame(current, distance)
+                point = stem_point
+                if point is not None:
+                    # Track the same stem with the measured displacement, while it is visible.
+                    x, y = point
+                    point = (x, y - offset) if y - offset > current.top + 32 else None
+                placement = {"point": point} if point is not None else {}
+                next_frame, shift = self.scroll_frame(current, distance, **placement)
             except RuntimeError:
                 if self.scratch.is_file():
                     before = folder / f"{index:02d}.png"

@@ -8,9 +8,10 @@ logs/
 captures/
 
 # 原始题库与本地文档
-大牌題庫.csv
-Excel1.xlsx
-筆試題目提取自動化.docx
+/deliverables/大牌題庫.csv
+/deliverables/Excel1.xlsx
+/docs/筆試題目提取自動化.docx
+/.venv/
 
 # 实验输出大文件
 analysis/
@@ -18,3 +19,4 @@ analysis/
 # 统一流水线正式数据
 /data/
 /outputs/
+/delivery/Type2/

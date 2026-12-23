@@ -12,7 +12,7 @@ import sqlite3
 from shutil import copy2, disk_usage, rmtree
 from uuid import uuid4
 
-from atomic_files import atomic_json
+from .atomic_files import atomic_json
 
 
 class Pause(RuntimeError):
@@ -23,6 +23,18 @@ KINDS = ("type1", "type2")
 STATES = ("identified", "case_bound", "before_saved", "answer_intent", "answered",
           "capture_saved", "ocr_pending", "ocr_complete", "export_pending", "exported")
 COMPLETE = STATES[-3:]
+
+
+def question_counts(db, scope):
+    states = dict(db.execute(
+        "SELECT state, COUNT(*) FROM questions WHERE json_extract(evidence,'$.scope.sequence_id')=? GROUP BY state",
+        (scope.sequence_id,)))
+    captured = sum(states.get(state, 0) for state in STATES[STATES.index("capture_saved"):])
+    ocr_complete = sum(states.get(state, 0) for state in COMPLETE)
+    exported = states.get("exported", 0)
+    return {"captured_question_count": captured, "ocr_completed_question_count": ocr_complete,
+            "ocr_pending_question_count": captured - ocr_complete,
+            "export_pending_question_count": ocr_complete - exported, "exported_question_count": exported}
 
 
 def read_json(path):
@@ -189,6 +201,13 @@ class Ledger:
                     batch TEXT NOT NULL REFERENCES exports(id), PRIMARY KEY (channel, uid)
                 );
             """)
+            if kind == "type1":
+                self.db.execute("""CREATE TABLE IF NOT EXISTS type1_ocr_deferred (
+                    uid TEXT PRIMARY KEY REFERENCES questions(uid),
+                    capture_commit TEXT NOT NULL,
+                    failure TEXT NOT NULL,
+                    attempts INTEGER NOT NULL
+                )""")
 
     def close(self):
         self.db.close()

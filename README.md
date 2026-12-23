@@ -1,5 +1,25 @@
 # 10分鐘地產截图与坐标校准
 
+## 项目目录
+
+| 位置 | 用途 |
+| --- | --- |
+| 根目录 | `config.yaml`、`requirements.txt` 与兼容命令入口。原有 `.venv/bin/python unified_pipeline.py …` 等命令继续可用。 |
+| `src/app_scraping/` | 采集、OCR、Type 1 / Type 2 流水线与导出的实现。Python 代码通过 `src.app_scraping` 导入。 |
+| `src/app_scraping/practice_templates/` | 练习页面的视觉匹配模板。 |
+| `tests/` | 单元测试与历史截图回归。 |
+| `docs/`、`deliverables/` | 项目文档、原始 Excel 资料与 `大牌題庫.csv`。该 CSV 是现有 15 列导出模板。 |
+| `data/`、`outputs/`、`captures/`、`logs/`、`analysis/` | 账本、正式导出、原图、运行日志、实验及验收记录。 |
+
+从项目根目录运行测试和分析脚本。直接执行子目录中的 Python 分析脚本时使用 `PYTHONPATH=.`，例如 `PYTHONPATH=. .venv/bin/python analysis/type1-production-970-final/audit.py`。该验收命令会执行正式导出核验。三个终端续跑脚本会按脚本位置找到项目根目录。
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python unified_pipeline.py --help
+```
+
+`analysis/` 中的 `baseline/` 和 `stage-c-draft/` 保留历史源码。回放 OCR 基线时，从项目根目录使用兼容启动器，例如 `.venv/bin/python -m src.app_scraping.archive_runner analysis/ocr-optimization-round1/baseline/question_ocr.py --help`。Type 2 异步 OCR 草稿依赖主线尚未提供的 `recognize_type2_capture`，仍作为历史草稿保留。
+
 在 macOS 14 或更新版本的已登录桌面会话中运行。给启动 Python 的应用开启「屏幕与系统音频录制」和「辅助功能」。如果授权后检查仍失败，退出并重新打开该应用。
 
 ```bash
@@ -23,6 +43,56 @@ python3 -m venv .venv
 - `move-test` 将鼠标移到 `config.yaml` 里的测试坐标。按 Ctrl+C 停止，或将鼠标移到主屏幕任意角落触发移动测试的安全停止。
 
 在 `config.yaml` 的 `capture.region` 填写 `[左, 上, 右, 下]` 可同时保存 `region.png`。把鼠标移到区域的两个角，用 `coords` 读取相对于窗口左上角的逻辑坐标。程序会按实际截图像素比例裁切，整窗 `window.png` 也会保留。
+
+## Type 1 正式运行
+
+在已授权的 Terminal 中运行。先将 App 停在本次获授权起始题的题首，确认题号、总题数与题干可见。以下以普通练习第 1–20 题为例，使用前按本次授权范围填写绝对起止题号。每次新任务使用新的 `TYPE1_RUN`，续跑沿用同一个值。题库、版本和练习序列相同的任务沿用同一组标识。
+
+```zsh
+cd /Users/tonyzhang/Downloads/app_scraping
+TYPE1_FIRST=1
+TYPE1_STOP=20
+TYPE1_RUN=type1-001-020
+type1_args=(--data-root "$PWD/data" --bank-id eaqe --edition prod
+            --sequence-id standard-practice-1394 --mode type1)
+type1() { .venv/bin/python unified_pipeline.py "${type1_args[@]}" "$@"; }
+
+type1 live --run-id "$TYPE1_RUN" --start-at "$TYPE1_FIRST" --stop-at "$TYPE1_STOP" \
+  --async-ocr --ocr-queue-limit 20 && type1 export
+```
+
+`--async-ocr` 启用单个后台 OCR Worker。截图完整提交后可翻题，待处理状态由 SQLite 保存。默认队列容量为 20，包含正在识别的题目。默认磁盘保留量为 512 MiB，可在 `live` 或 `export` 前通过全局参数 `--reserve-mib` 调整。题号、作答状态、翻页和截图完整性检查仍由主线程执行。
+
+### 中断与同步备选
+
+- **继续采集**。保留数据根、题库标识、`--run-id` 和原起止参数。核对实际题号，保持当前题的作答状态。若停在解析底部，只向上滚回同一题的题首。若程序报告上一动作未确认，保留现场供核验。非终态恢复仍以实时题号、题干和作答证据为准。
+- **只处理已保存截图**。运行 `type1 drain-ocr` 可补完待处理的 OCR，随后运行 `type1 export`。两个命令均可离线执行。
+- **已完成的断点**。用同一命令检查已停在目标题的断点时，程序校验已持久化的终题身份、作答记录和产物哈希。若仅剩 OCR，异步命令会先排空队列。返回 `reused_completed_checkpoint: true` 和 `count: 0` 表示本次未新增采集。累计题数以 SQLite 和导出记录为准。
+- **同步备选**。如从异步模式切换，先运行 `type1 drain-ocr` 处理已有任务，再沿用原范围和断点运行下列命令。同步模式在每题完成 OCR 和结构校验后翻题。
+
+```zsh
+type1 live --run-id "$TYPE1_RUN" --start-at "$TYPE1_FIRST" --stop-at "$TYPE1_STOP" \
+  && type1 export
+```
+
+正式数据在 `data/<bank-id>/<edition>/type1/`。SQLite 记录断点和动作，`questions/` 保留截图与逐题结果，`exports/` 里的每批导出含原有 15 列 `questions.utf8.csv`。编码核验通过时同时生成 CP950 `questions.csv`。按题目 UID 记录导出批次，重复运行导出会复用已有批次。Type 2 继续独立使用 `--mode type2`，按原流程生成独立 `Type2.xlsx`。
+
+下一轮实机验收使用独立目录，见 [Type 1 百题稳定性测试方案](docs/type1-100-stability.md)。
+
+## Type 2 正式运行
+
+在 App 打开 Type 2 案例练习，停在未作答的 **1/424** 题首。用已授权的 Terminal 执行第一条采集命令。暂停或中断后使用续跑命令。第 424 题保存后运行导出命令。
+
+```bash
+cd /Users/tonyzhang/Downloads/app_scraping
+./scripts/run_type2.sh
+# 中断后
+./scripts/resume_type2.sh
+# 采集结束后
+./scripts/export_type2.sh
+```
+
+正式账本、截图和日志在 `data/production/eaqe/production/type2/`。全部核验通过后，导出目录为 `delivery/Type2/`。恢复方式、耗时及暂停条件见 [Type 2 正式运行说明](docs/type2-production.md)。
 
 ## 采集练习题
 
@@ -62,7 +132,7 @@ python3 -m venv .venv
   --questions 8 16 23 34 37 45 49 60 77 83 --compare --output analysis/ocr-run
 ```
 
-输出目录包含汇总 `questions.json`、逐题 `questions/`、`raw-ocr.txt` 和逐题 `metadata/`。题库 JSON 和 CSV 使用 `大牌題庫.csv` 的 15 列。`questions.utf8.csv` 始终保留 Unicode 全文。所有字符可按 CP950 编码，或按 `--cp950-review` 核验转换后可编码时，同时生成 `questions.csv`。编码异常和转换位置见 `metadata.json`。缺少的可选项在 JSON 中为 `null`，CSV 对应单元格留空。
+输出目录包含汇总 `questions.json`、逐题 `questions/`、`raw-ocr.txt` 和逐题 `metadata/`。题库 JSON 和 CSV 使用 `deliverables/大牌題庫.csv` 的 15 列。`questions.utf8.csv` 始终保留 Unicode 全文。所有字符可按 CP950 编码，或按 `--cp950-review` 核验转换后可编码时，同时生成 `questions.csv`。编码异常和转换位置见 `metadata.json`。缺少的可选项在 JSON 中为 `null`，CSV 对应单元格留空。
 
 拼接根据采集 metadata 中的重叠率估计位移，并以原图验证。旧批次继续读取日志。结构提取失败时尝试备用路径，仍无法提取的题进入 `exceptions.json`。用 `ocr_review.py --help` 可以查看两种路径的复测命令。
 

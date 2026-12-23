@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from practice_trial import Frame, TEMPLATE_DIR, scroll_displacement, template_position
+from .practice_trial import Frame, TEMPLATE_DIR, scroll_displacement, template_position
 
 
 class LayoutError(ValueError):
@@ -107,10 +107,19 @@ class ImageView(Frame):
         self.templates = templates or {}
 
 
-def ink_image(image, scale):
-    rgb = np.asarray(image.convert("RGB"))
+def ink_image(image, scale, *, ignore_option_border=False):
+    rgb = np.asarray(image.convert("RGB"))[:, 32 * scale:-48 * scale]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    return gray[:, 32 * scale:-48 * scale] < 155
+    ink = gray < 155
+    if ignore_option_border:
+        # Correct-option borders can cross the ink threshold differently
+        # after scrolling. Exclude only colored pixels on wide border rows.
+        red, green, blue = np.moveaxis(rgb.astype(np.int16), -1, 0)
+        teal = (green - red >= 65) & (green - blue >= 11)
+        coral = (red >= 170) & (red - green >= 60) & (red - blue >= 45)
+        border = teal | coral
+        ink &= ~(border & (border.mean(axis=1) >= 0.70)[:, None])
+    return ink
 
 
 def verify_shift(before, after, estimate, scale, *, corroborated=False):
@@ -154,6 +163,13 @@ def frame_shift(first, second, scale, hint, *, recovery=False):
             match = verify_shift(before, after, logged, scale, corroborated=True)
             if match is not None and abs(match[1] - estimate * scale) <= 2 * scale:
                 return (*match, "corroborated_overlap")
+            clean_before, clean_after = (ink_image(image, scale, ignore_option_border=True)
+                                         for image in (first, second))
+            if not (np.array_equal(before, clean_before) and np.array_equal(after, clean_after)):
+                match = verify_shift(clean_before, clean_after, logged, scale, corroborated=True)
+                if (match is not None and match[0] >= 0.88 and match[1] <= round(first.height * 0.70)
+                        and abs(match[1] - estimate * scale) <= 2 * scale):
+                    return (*match, "corroborated_overlap_without_option_border")
     raise LayoutError("原图没有通过正向位移及重叠验证。")
 
 
@@ -167,7 +183,7 @@ def choose_seam(first, second, shift, scale):
                key=lambda y: (np.sum(rows[y - 2:y + 3]), abs(y - middle)))
 
 
-def stitch(frames, scale, hints=(), *, recovery=False):
+def stitch(frames, scale, hints=(), *, recovery=False, match_shift=None):
     images = [frame.image for frame in frames]
     first = images[0]
     if len(images) == 1:
@@ -176,10 +192,11 @@ def stitch(frames, scale, hints=(), *, recovery=False):
            image.info.get("icc_profile") != first.info.get("icc_profile") for image in images[1:]):
         raise LayoutError("同一题的截图尺寸或色彩配置不一致。")
     offsets, seams, matches = [0], [0], []
+    match_shift = frame_shift if match_shift is None else match_shift
     for index, (previous, current) in enumerate(zip(images, images[1:])):
         hint = hints[index] if len(hints) == len(images) - 1 else None
         try:
-            score, shift, method = frame_shift(previous, current, scale, hint, recovery=recovery)
+            score, shift, method = match_shift(previous, current, scale, hint, recovery=recovery)
         except LayoutError as error:
             raise LayoutError(f"{frames[index].path.name} → {frames[index + 1].path.name}。{error}") from error
         offsets.append(offsets[-1] + shift)

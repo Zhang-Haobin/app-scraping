@@ -99,17 +99,40 @@ class PracticeCapture:
         self.require_foreground()
         pyautogui.click(screen_x, screen_y, _pause=False)
 
-    def scroll(self, distance, *, method="quartz"):
+    def scroll(self, distance, *, method="quartz", point=None):
         self.require_foreground()
         window = self.window
-        x = round(window.left + window.width / 2)
         top = self.scroll_layout.get("header_height", 130)
         bottom = window.height - self.scroll_layout.get("footer_height", 49)
-        y = round(window.top + (top + bottom) / 2)
+        local_x, local_y = (window.width / 2, (top + bottom) / 2) if point is None else point
+        if not (0 <= local_x < window.width and top <= local_y < bottom):
+            raise ValueError("滚动位置超出练习内容区域。")
+        x, y = round(window.left + local_x), round(window.top + local_y)
         pyautogui.moveTo(x, y, _pause=False)
         pyautogui.failSafeCheck()
         if method == "pyautogui":
             pyautogui.scroll(-distance, x=x, y=y, _pause=False)
+            return
+        if method == "drag":
+            end_y = y - distance
+            if not (window.top + top <= end_y < window.top + bottom):
+                raise ValueError("拖动终点超出练习内容区域。")
+            deadline = time.monotonic() + 0.6
+            while max(abs(a - b) for a, b in zip(pyautogui.position(), (x, y))) > 2:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("鼠标未到达题干拖动起点。")
+                time.sleep(0.025)
+            self.require_foreground()
+            try:
+                pyautogui.mouseDown(button="left", _pause=False)
+                pyautogui.dragTo(x, end_y, duration=0.6, button="left", _pause=False, mouseDownUp=False)
+                # Dampen momentum before releasing, so the next frame still overlaps.
+                time.sleep(0.16)
+            finally:
+                current = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+                release = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseUp,
+                                                         current, Quartz.kCGMouseButtonLeft)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, release)
             return
         event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitPixel, 1, -distance)
         if event is None:
@@ -139,7 +162,7 @@ def collect_practice(config, config_dir, find_window, save_window_png, question_
         raise ValueError("collection.answer_wait_range_seconds 须为 null 或按升序填写两个非负秒数。")
 
     root = config_dir / config["capture"]["directory"]
-    from practice_trial import collect_trial
+    from .practice_trial import collect_trial
 
     def create_run():
         root.mkdir(parents=True, exist_ok=True)
@@ -156,7 +179,7 @@ def collect_practice(config, config_dir, find_window, save_window_png, question_
                       on_ready=pipeline.submit if pipeline else None, check=pipeline.check if pipeline else None)
 
     if with_ocr:
-        from pipeline import run_pipeline
+        from .pipeline import run_pipeline
 
         limits = config.get("pipeline", {})
         run = create_run()

@@ -5,7 +5,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from case_ocr import (FILE_NAMES, check_document, choose_retry, file_hash, load_cache, markdown, page_structure,
+from src.app_scraping.case_ocr import (FILE_NAMES, check_document, choose_retry, file_hash, load_cache, markdown, page_structure,
                       retry_line, validation)
 
 
