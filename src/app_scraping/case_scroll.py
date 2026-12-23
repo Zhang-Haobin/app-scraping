@@ -334,6 +334,20 @@ def plan_viewport_move(view, papers, anchor, position, target):
     return max(-step, min(step, desired)), abs(desired) < step or desired * direction < 0, goal
 
 
+def needs_portrait_capture(view, papers):
+    """Use vertical stitching when the first visible sheet cannot safely fit in the viewport."""
+    if not papers:
+        return False
+    paper = papers[0]
+    if not paper.top_edge or paper.bottom_edge:
+        return False
+    _, top, _, bottom = paper.box
+    minimum_guard = round(8 * view.scale)
+    guard = max(minimum_guard, round(0.025 * view.visible_height))
+    return (top - view.top <= round(0.10 * view.visible_height)
+            or (bottom - top) >= view.visible_height - 2 * guard)
+
+
 class NoScrollProgress(RuntimeError):
     def __init__(self, view):
         super().__init__("滚动后实测位移为零。")
@@ -572,7 +586,7 @@ class Navigator:
         self.moves[-1].update(status="stationary_last_page", stationary_paper_box_px=candidates[0].box)
         return True
 
-    def capture_portrait(self, reader, view, request, before, first_check):
+    def capture_portrait(self, reader, view, request, before, paper_positions, *, first_check):
         assembly = PortraitPaper()
         source = reader.source
         evidence = []
@@ -644,13 +658,23 @@ class Navigator:
                 request = make_request()
                 view = reader.stable()
                 if viewer_top == REFERENCE_VIEWER_TOP:
-                    self.capture_portrait(reader, view, request, before, first_check)
+                    self.capture_portrait(reader, view, request, before, paper_positions, first_check=first_check)
+                    self.status = "captured"
+                    return
+                initial_papers = (self.timing.call("paper_boundaries", paper_positions, view.gray, view.top,
+                                                   view.scale, viewport_bottom=view.bottom)
+                                  if self.fast_case_scroll else None)
+                if self.fast_case_scroll and needs_portrait_capture(view, initial_papers):
+                    self.capture_portrait(reader, view, request, before, paper_positions, first_check=first_check)
                     self.status = "captured"
                     return
                 while first_check is not None or not self.session.complete:
-                    papers = (self.timing.call("paper_boundaries", paper_positions, view.gray, view.top,
-                                               view.scale, viewport_bottom=view.bottom)
-                              if self.fast_case_scroll else None)
+                    if initial_papers is not None:
+                        papers, initial_papers = initial_papers, None
+                    else:
+                        papers = (self.timing.call("paper_boundaries", paper_positions, view.gray, view.top,
+                                                   view.scale, viewport_bottom=view.bottom)
+                                  if self.fast_case_scroll else None)
                     first_check = self.inspect(source, view, request, first_check, papers=papers,
                                                screenshot_seconds=getattr(reader, "last_screenshot_seconds", None))
                     if first_check is None and self.session.complete:

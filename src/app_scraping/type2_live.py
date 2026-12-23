@@ -4,12 +4,12 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from shutil import copy2
-from time import monotonic
+from time import monotonic, sleep
 
 import numpy as np
 
 from .atomic_files import atomic_json
-from .case_navigation import name_matches, visual_cards
+from .case_navigation import case_name_matches, visual_cards
 from .pipeline_state import Pause
 from .practice_navigation import navigation_strip
 from .practice_trial import Frame
@@ -176,8 +176,8 @@ class Type2Live(Live):
         current = self.reading.detection
         if self.bound_case is not None and self.bound_case[0] == screen.uid:
             prior = self.bound_case[1]
-            if (current.case_key != prior.case_key or not name_matches(prior.name, current.name)
-                    or not name_matches(prior.card_title, current.card_title)):
+            if (current.case_key != prior.case_key or not case_name_matches(prior.name, current.name)
+                    or not case_name_matches(prior.card_title, current.card_title)):
                 raise Pause("case identity changed before answer")
         else:
             # The ledger owns the version on resume, even if another case is
@@ -239,8 +239,12 @@ class Type2Live(Live):
             self.viewport = self.frame_record(final, before=bound)
 
     def confirm_scroll_origin(self, frame):
-        if not self.same_view(frame, self.trial.frame()):
-            raise Pause("Type 2 viewport changed before explanation scroll")
+        for attempt in range(3):
+            if self.same_view(frame, self.trial.frame()):
+                return
+            if attempt < 2:
+                sleep(0.15)
+        raise Pause("Type 2 viewport changed before explanation scroll")
 
     def next(self, screen):
         frame = self.input_frame(screen, answered=True)

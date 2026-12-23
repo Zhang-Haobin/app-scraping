@@ -33,6 +33,15 @@ SCOPE = Scope("eaqe", "production", "case-practice-424")
 RUN_ID = "type2-production-424"
 TOTAL = 424
 RESERVE_MIB = 1024
+DEFERRABLE_OCR_PAUSES = frozenset({
+    "ocr_fields_missing",
+    "explanation_body_unconfirmed",
+    "explanation_layout_unconfirmed",
+    "option_geometry_disagrees",
+    "missing_stem",
+    "missing_stem_ink",
+    "scroll_alignment_disagrees",
+})
 
 
 def progress(ledger, total):
@@ -136,7 +145,7 @@ class ProductionSession(Session):
             self.finish_ocr(ledger, screen, recognize, Live.validate_capture)
         except (RecognitionError, LayoutError, QuestionStructureError, SafetyPause) as error:
             if (ledger.question(screen.uid)["state"] != "ocr_pending"
-                    or isinstance(error, SafetyPause) and error.code != "ocr_fields_missing"):
+                    or isinstance(error, SafetyPause) and error.code not in DEFERRABLE_OCR_PAUSES):
                 raise
             verified_case(ledger, screen, read_field(row, "case_ref"), before)
             commit = file_hash(capture / "commit.json")
@@ -222,7 +231,8 @@ def main():
             LOG.info("可用磁盘 %.1f GiB，运行保留 %d MiB", disk_usage(ledger_root).free / 1024**3, RESERVE_MIB)
             config = yaml.safe_load((PROJECT_ROOT / "config.yaml").read_text(encoding="utf-8"))
             session = ProductionSession(DATA_ROOT, SCOPE, RUN_ID, total=TOTAL, reserve_mib=RESERVE_MIB,
-                                        settings=config["collection"]["trial"])
+                                        settings=config["collection"]["trial"],
+                                        diagnostic_files=80, diagnostic_bytes=16 * 1024**2)
             try:
                 ledger = session.prepare()
                 cursor = ledger.cursor(RUN_ID)

@@ -10,10 +10,12 @@ from PIL import Image
 
 from src.app_scraping.case_navigation import Detection, VerifiedCache, close_and_verify, page_hashes
 from src.app_scraping.case_reader import CaseCapture, Paper, complete_paper_boxes, page_digest, paper_positions
-from src.app_scraping.case_scroll import Navigator, NoScrollProgress, PdfTiming, Profile, View, measure_shift, plan_viewport_move
+from src.app_scraping.case_scroll import (Navigator, NoScrollProgress, PdfTiming, Profile, View, measure_shift,
+                                         navigate, needs_portrait_capture, plan_viewport_move)
 from src.app_scraping.estate_scraper import Window
 from src.app_scraping.pipeline_state import Ledger, Pause, Scope, read_json
 from src.app_scraping.pipeline_cases import Cases
+from src.app_scraping.reference_layout import VIEWER_TOP as REFERENCE_VIEWER_TOP
 
 
 ARCHIVE = Path("analysis/case-reader-substep3/terminal-runs/20261222T061808.384690Z")
@@ -55,6 +57,167 @@ class EffectiveViewportTests(unittest.TestCase):
             plan_viewport_move(self.view, [spans_view], None, 0, 1)
         with self.assertRaisesRegex(RuntimeError, "有效阅读区边界"):
             plan_viewport_move(self.view, [too_near], None, 0, 1)
+
+    def test_needs_portrait_capture_distinguishes_portrait_and_landscape(self):
+        # Landscape whole page stays on fast whole-page loop.
+        whole = Paper((80, 180, 720, 820), True, True)
+        self.assertFalse(needs_portrait_capture(self.view, [whole]))
+        # Landscape clipped page with ample space above stays on whole-page loop.
+        lower_clipped = Paper((80, 380, 720, self.view.bottom), True, False)
+        self.assertFalse(needs_portrait_capture(self.view, [lower_clipped]))
+        # Sheet starting near top and still clipped past effective bottom switches to portrait stitching.
+        tall_clipped = Paper((80, self.view.top + 23, 720, self.view.bottom), True, False)
+        self.assertTrue(needs_portrait_capture(self.view, [tall_clipped]))
+        # Empty detections stay on whole-page loop.
+        self.assertFalse(needs_portrait_capture(self.view, []))
+
+    def test_type2a_navigation_captures_portrait_pages_using_effective_viewport(self):
+        width, height, top_bar, visible, footer = 420, 600, 168, 420, 98
+        left, gap = 50, 20
+        rng = np.random.default_rng(325)
+        document = np.full((2 * height + 3 * gap, width + 2 * left), 230, dtype=np.uint8)
+        pages = []
+        for number in (1, 2):
+            top = gap + (number - 1) * (height + gap)
+            page = document[top:top + height, left:left + width]
+            page[:] = 255
+            for y in range(15, height - 15, 13):
+                for x in rng.integers(24, width - 30, size=15):
+                    page[y:y + 5, x:x + 8] = rng.integers(10, 130)
+            page[-20:-15, 12:20] = number * 40
+            pages.append(page.copy())
+
+        class ReplayReader:
+            def __init__(self, _config, viewer_top, source):
+                self.source, self.top, self.footer, self.position = source, viewer_top, footer, 0
+
+            def send(self, method, units):
+                if method != "drag":
+                    raise AssertionError(method)
+                self.position = min(self.position + round(units * 120 / 140), len(document) - visible)
+
+            def stable(self, _previous=None):
+                gray = np.full((self.top + visible + self.footer, document.shape[1]), 230, dtype=np.uint8)
+                gray[self.top:self.top + visible] = document[self.position:self.position + visible]
+                Image.fromarray(gray).save(self.source)
+                return View(gray, self.top, 1, footer=self.footer)
+
+        def replay_footer(page, _request):
+            self.assertEqual(page.size, (width, height))
+            number = page.getpixel((12, height - 20)) // 40
+            text = f"EAQE1152337496 第 {number} 頁，共 2 頁 PAGE {number} OF 2"
+            return {"reading": {"text": text, "lines": [{"text": text, "confidence": 1.0}]}}
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            detected = Detection("type2", number="22", name="海庭軒的獨家放盤與雙邊代理",
+                                 card_title="海庭軒的獨家放盤與雙邊代理")
+            capture = VerifiedCache(root, detected)
+
+            def authorize_first(_image, page, _request):
+                self.assertEqual(page.number, 1)
+                capture.authorize({"status": "verified", "case_key": detected.case_key, "number": "22",
+                                   "name": detected.name, "card_title": detected.card_title,
+                                   "document_numbers": ["EAQE1152337496"],
+                                   "pdf_title_matches": [detected.name]}, root / "quarantine")
+
+            with (patch("src.app_scraping.case_scroll.LiveReader", ReplayReader),
+                  patch("src.app_scraping.case_scroll.make_request", return_value=None),
+                  patch("src.app_scraping.case_reader.inspect_footer", side_effect=replay_footer)):
+                navigate(capture, {}, top_bar, paper_positions,
+                         first_check=authorize_first, fast_case_scroll=True)
+            self.assertEqual(capture.missing, [])
+            run, = (root / "navigation").glob("*/navigation.json")
+            report = read_json(run)
+            self.assertEqual((report["status"], report["saved_order"]), ("captured", [1, 2]))
+            for number, expected in enumerate(pages, 1):
+                path = root / "pages" / f"page-{number:03d}" / "page.png"
+                with Image.open(path) as saved:
+                    np.testing.assert_array_equal(np.asarray(saved), expected)
+
+    def test_real_case22_frames_select_portrait_capture(self):
+        diag = Path("data/production/eaqe/production/type2/cases/"
+                    "case-a94a382cd7f49df2134d917fc050cc427308925d8ea9cda29065962dc2c02fb0/"
+                    "work/a8a5e4e541514371ac8603036c1cde42/cache/case-22/navigation/20261223T093902.976320Z")
+        if not diag.is_dir():
+            self.skipTest("Case 22 diagnostic screenshots unavailable")
+        for name in ("before.png", "view.png"):
+            with Image.open(diag / name) as image:
+                view = View(np.asarray(image.convert("L")), 336, 2.0, footer=98)
+            papers = paper_positions(view.gray, view.top, view.scale, viewport_bottom=view.bottom)
+            self.assertTrue(needs_portrait_capture(view, papers), name)
+
+    def test_reference_navigation_captures_two_portrait_pages_through_production_entry(self):
+        width, height, visible = 420, 600, 420
+        left, gap = 50, 28
+        rng = np.random.default_rng(311)
+        document = np.full((2 * height + 3 * gap, width + 2 * left), 230, dtype=np.uint8)
+        pages = []
+        for number in (1, 2):
+            top = gap + (number - 1) * (height + gap)
+            page = document[top:top + height, left:left + width]
+            page[:] = 255
+            for y in range(15, height - 15, 13):
+                for x in rng.integers(24, width - 30, size=15):
+                    page[y:y + 5, x:x + 8] = rng.integers(10, 130)
+            page[-20:-15, 12:20] = number * 40
+            pages.append(page.copy())
+
+        class ReplayReader:
+            def __init__(self, _config, viewer_top, source):
+                self.source, self.top, self.position = source, viewer_top, 0
+
+            def send(self, method, units):
+                if method != "drag":
+                    raise AssertionError(method)
+                self.position = min(self.position + round(units * 120 / 140), len(document) - visible)
+
+            def stable(self, _previous=None):
+                gray = np.full((self.top + visible, document.shape[1]), 230, dtype=np.uint8)
+                gray[self.top:] = document[self.position:self.position + visible]
+                Image.fromarray(gray).save(self.source)
+                return View(gray, self.top, 1)
+
+        def replay_footer(page, _request):
+            self.assertEqual(page.size, (width, height))
+            number = page.getpixel((12, height - 20)) // 40
+            text = f"EAQE1540846237 第 {number} 頁，共 2 頁 PAGE {number} OF 2"
+            return {"reading": {"text": text, "lines": [{"text": text, "confidence": 1.0}]}}
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            detected = Detection("type2", number="21", name="案例 21", card_title="案例 21")
+            capture = VerifiedCache(root, detected)
+
+            def authorize_first(_image, page, _request):
+                self.assertEqual(page.number, 1)
+                capture.authorize({"status": "verified", "case_key": detected.case_key, "number": "21",
+                                   "name": detected.name, "card_title": detected.card_title,
+                                   "source": "reference_pdf", "reference_control": "EAQE1540846237",
+                                   "background_agreement": 1.0}, root / "quarantine")
+
+            detect_paper = Mock(wraps=paper_positions)
+            first_check = Mock(side_effect=authorize_first)
+            with (patch("src.app_scraping.case_scroll.LiveReader", ReplayReader),
+                  patch("src.app_scraping.case_scroll.make_request", return_value=None),
+                  patch("src.app_scraping.case_reader.inspect_footer", side_effect=replay_footer) as footer):
+                navigate(capture, {}, REFERENCE_VIEWER_TOP, detect_paper,
+                         first_check=first_check, fast_case_scroll=True)
+            first_check.assert_called_once()
+            self.assertEqual(footer.call_count, 2)
+            self.assertGreater(detect_paper.call_count, 2)
+            self.assertEqual(detect_paper.call_args_list[0].kwargs, {"viewport_bottom": REFERENCE_VIEWER_TOP + visible})
+            self.assertEqual(capture.missing, [])
+            run, = (root / "navigation").glob("*/navigation.json")
+            report = read_json(run)
+            self.assertEqual((report["status"], report["saved_order"]), ("captured", [1, 2]))
+            self.assertTrue(report["moves"])
+            self.assertTrue(all(row["verified_shift_px"] > 0 for row in report["moves"]))
+            for number, expected in enumerate(pages, 1):
+                path = root / "pages" / f"page-{number:03d}" / "page.png"
+                with Image.open(path) as saved:
+                    np.testing.assert_array_equal(np.asarray(saved), expected)
+                self.assertGreater(len(capture.pages[number]["native_source_frames"]), 1)
 
     @unittest.skipUnless(ARCHIVE.is_dir(), "historical Case 1 screenshots unavailable")
     def test_true_image_detects_clipped_next_paper_and_keeps_current_crop(self):

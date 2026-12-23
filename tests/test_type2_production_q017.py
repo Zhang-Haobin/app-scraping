@@ -177,5 +177,52 @@ class Question17ReplayTests(unittest.TestCase):
             next_click.assert_called_once()
 
 
+class Question325SubpixelTests(unittest.TestCase):
+    QDIR = ROOT / "data/production/eaqe/production/type2/questions/q-5b80efeb54d7a5fd426d12a8db49baafd91bb8bd2f36379ab561c4f413040ace"
+    STAGE = QDIR / ".capture.stage-6a0e0611b6e74ac698713cbc27af9d5f"
+
+    def setUp(self):
+        if not self.STAGE.is_dir():
+            self.skipTest("Question 325 retained stage unavailable")
+        self.settings = yaml.safe_load((ROOT / "config.yaml").read_text())["collection"]["trial"]
+        self.templates = load_templates()
+        self.window = SimpleNamespace(width=859, height=844)
+        self.paths = [self.STAGE / n for n in ("after.png", "supplement-01.png", "supplement-02.png", "supplement-03.png")]
+        self.raw = [read_json(p.with_name(f"{p.stem}-ocr.json")) for p in self.paths]
+
+    def snapshot(self, path):
+        frame = Frame(path, self.window, self.settings, self.templates)
+        frame.bottom = frame.footer_top
+        return frame
+
+    def test_subpixel_bottom_clamp_and_odd_stack_stem_identity(self):
+        frames = [self.snapshot(p) for p in self.paths]
+        pairs = []
+        for prev, after in zip(frames, frames[1:]):
+            shift = scroll_displacement(prev, after)
+            self.assertEqual(shift, 213)
+            pairs.append({"shift_points": shift, "overlap": overlap_fraction(prev, after, shift)})
+        reading = build_reading(self.paths, self.raw, 2, self.settings, self.templates, pairs)
+        self.assertEqual(reading.stack.matches[-1]["shift_px"], 427)
+        self.assertEqual(reading.stack.matches[-1]["method"], "corroborated_subpixel_ink")
+        self.assertEqual(reading.stack.image.height % 2, 1)
+        before, _, preflight = read_before(self.QDIR / "before", 2, self.settings, self.templates)
+        reference = SimpleNamespace(case_key="case-22", case_name=before.detection.name)
+        report = {"before": before.summary(), "scroll_pairs": pairs}
+        region = verify_answered_explanation(before, reading, (325, 424), reference, 2, report,
+                                             preflight_scrolled=preflight)
+        self.assertEqual(reading.layout.answer, "B")
+        self.assertEqual(region.box, (34, 1049, 926, 2334))
+
+    def test_subpixel_fallback_rejects_reverse_and_wrong_offset(self):
+        with self.assertRaisesRegex(LayoutError, "位移及重叠"):
+            build_reading(self.paths[2:][::-1], self.raw[2:][::-1], 2, self.settings, self.templates,
+                          [{"shift_points": 213, "overlap": overlap_fraction(self.snapshot(self.paths[2]),
+                                                                               self.snapshot(self.paths[3]), 213)}])
+        with self.assertRaisesRegex(LayoutError, "位移及重叠"):
+            build_reading(self.paths[2:], self.raw[2:], 2, self.settings, self.templates,
+                          [{"shift_points": 173, "overlap": 0.74}])
+
+
 if __name__ == "__main__":
     unittest.main()

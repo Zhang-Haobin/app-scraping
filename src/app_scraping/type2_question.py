@@ -20,7 +20,7 @@ import yaml
 
 from .atomic_files import atomic_json
 from .case_navigation import (CASE_HEADER, QUESTION_NUMBER, compatible_identity, detect_case,
-                             detect_reference, exclusive, in_box, ink_fingerprint, name_matches, observations,
+                             detect_reference, exclusive, in_box, ink_fingerprint, case_name_matches, observations,
                              reference_question)
 from .case_ocr import atomic_text, file_hash, load_cache
 from .estate_scraper import PROJECT_DIR, find_window, save_window_png
@@ -97,6 +97,8 @@ class Reading:
         }
         if self.detection.reference:
             summary["reference_proof"] = self.detection.card_proof
+        elif (self.detection.card_proof or {}).get("title_alias_verified"):
+            summary["case_card_proof"] = self.detection.card_proof
         return summary
 
 
@@ -122,7 +124,7 @@ def resolve_case(cache, ocr_path, detection):
                 or (detection.reference and identity.get("source") != PDF_SOURCE)
                 or ocr.get("case_key") != detection.case_key
                 or not compatible_identity(ocr.get("identity"), detection)
-                or not name_matches(ocr.get("case_label", ""), detection.name)):
+                or not case_name_matches(ocr.get("case_label", ""), detection.name)):
             raise SafetyPause("case_identity_conflict", str(cache))
         provenance = ocr["input"]
         recorded = provenance["files_sha256"]
@@ -179,6 +181,36 @@ def option_end(view, end, scale, *, check_next_card=False):
     return None
 
 
+def _subpixel_adjacent_shift(first, second, scale, measured, logged):
+    """Accept a native offset split across immediate ±1 px neighbors under strict corroboration."""
+    before, after = (ink_image(image, scale, ignore_option_border=True) for image in (first, second))
+    height = before.shape[0]
+    scores = []
+    for offset in range(max(1, logged - 2 * scale), min(round(height * 0.70) + scale, logged + 2 * scale) + 1):
+        left, right = before[offset:], after[:height - offset]
+        support = np.count_nonzero(left) + np.count_nonzero(right)
+        if support >= 160 * scale:
+            scores.append((2 * np.count_nonzero(left & right) / support, offset))
+    scores.sort(reverse=True)
+    if not scores:
+        return None
+    best_score, best_offset = scores[0]
+    if (best_score < 0.88 or best_offset > round(height * 0.70)
+            or abs(best_offset - measured * scale) > scale
+            or 1 - best_offset / height < MIN_SCROLL_OVERLAP):
+        return None
+    non_adjacent = [score for score, offset in scores[1:] if abs(offset - best_offset) > 1]
+    if non_adjacent and best_score - non_adjacent[0] < 0.05:
+        return None
+    bands = []
+    for left, right in zip(np.array_split(before[best_offset:], 4), np.array_split(after[:height - best_offset], 4)):
+        support = np.count_nonzero(left) + np.count_nonzero(right)
+        bands.append(2 * np.count_nonzero(left & right) / support if support >= 40 * scale else 0)
+    if min(bands) < 0.82 or sum(score >= 0.86 for score in bands) < 3:
+        return None
+    return float(best_score), best_offset, "corroborated_subpixel_ink"
+
+
 def question_frame_shift(first, second, scale, hint, *, recovery=False):
     try:
         return frame_shift(first, second, scale, hint, recovery=recovery)
@@ -197,13 +229,18 @@ def question_frame_shift(first, second, scale, hint, *, recovery=False):
         before, after = (ink_image(image.resize(logical_size, Image.Resampling.BOX), 1, ignore_option_border=True)
                          for image in (first, second))
         match = verify_shift(before, after, measured, 1, corroborated=True)
-        if match is None or match[0] < .88 or match[1] != measured:
+        if match is None or match[1] != measured:
             raise
-        return float(match[0]), match[1] * scale, "corroborated_logical_ink"
+        if match[0] >= .88:
+            return float(match[0]), match[1] * scale, "corroborated_logical_ink"
+        subpixel = _subpixel_adjacent_shift(first, second, scale, measured, logged)
+        if subpixel is None:
+            raise
+        return subpixel
 
 
 def build_reading(paths, raw_readings, scale, settings, templates, scroll_pairs=(), *, recovery=False,
-                  reread_title=None):
+                  reread_title=None, reread_breadcrumb=None):
     if not paths or len(paths) != len(raw_readings):
         raise SafetyPause("screenshot_ocr_count_mismatch")
     if len(paths) > 1 and len(scroll_pairs) != len(paths) - 1:
@@ -245,6 +282,7 @@ def build_reading(paths, raw_readings, scale, settings, templates, scroll_pairs=
         detection = reference_question(stack.image, document, 0, scale, geometry_bottom, option_spans, a_top)
     else:
         detection = detect_case(stack.image, document, 0, scale, geometry_bottom, reread_title=reread_title,
+                                reread_breadcrumb=reread_breadcrumb,
                                 option_spans=option_spans, stem_bottom=a_top)
     if detection.kind != "type2":
         raise SafetyPause("type2_unconfirmed", detection.reason or detection.kind)
@@ -257,7 +295,9 @@ def build_reading(paths, raw_readings, scale, settings, templates, scroll_pairs=
     label = Region("test_content", (left, stem_top, right, a_top))
     if not lines_in(document, label.box):
         raise SafetyPause("missing_stem")
-    mask = text_mask(view.gray[round(stem_top / scale):round(a_top / scale), view.left + 5:view.right - 5])
+    stem_view = (ImageView(frames[0].image, scale, templates)
+                 if stack.image.height % scale and round(a_top) <= frames[0].image.height else view)
+    mask = text_mask(stem_view.gray[round(stem_top / scale):round(a_top / scale), view.left + 5:view.right - 5])
     if not mask.size or np.count_nonzero(mask) < 30:
         raise SafetyPause("missing_stem_ink")
     options = [Region(f"test_answer_{letter}", ((view.left + 42) * scale, (top + 4) * scale,
@@ -322,7 +362,7 @@ def require_question(reading, expected, reference, *, unanswered=False, full_opt
     if reading.counter != expected:
         raise SafetyPause("question_counter_mismatch", f"expected {expected}, saw {reading.counter}")
     if (reading.detection.case_key != reference.case_key
-            or not name_matches(reading.detection.name, reference.case_name)):
+            or not case_name_matches(reading.detection.name, reference.case_name)):
         raise SafetyPause("case_identity_conflict")
     if unanswered and reading.answered:
         raise SafetyPause("question_already_answered")

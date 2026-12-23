@@ -6,17 +6,19 @@ import logging
 from pathlib import Path
 from shutil import copy2
 from time import monotonic
+import unicodedata
 from uuid import uuid4
 
 from PIL import Image
 
 from .atomic_files import atomic_json
-from .case_navigation import (detect_reference, ink_fingerprint, name_matches, observations,
-                              recover_interrupted_return)
+from .case_navigation import (CASE_HEADER, case_name_matches, center_of_line_y, detect_reference, ink_fingerprint,
+                              observations, recover_interrupted_return, reread_case_lines)
 from .pipeline_cases import CaseVersion, capture_file_stamps
 from .pipeline_state import COMPLETE, Pause, file_hash, fsync_dir, read_json, verify_bundle
 from .practice_trial import Frame, overlap_fraction, same_text, scroll_displacement, wait_for_probe
 from .practice_navigation import PracticeNavigation
+from .reference_layout import PDF_SOURCE
 from .type2_counter import CounterUnavailable, Type2Counter
 from .type2_live import Type2Live, same_scrolled_view
 from .type2_question import (Reading, SafetyPause, build_reading, capture_summary, read_before, resolve_case,
@@ -52,11 +54,29 @@ class ProductionLive(Type2Live):
         self.verified_version = None
         self.version_stamps = None
         self.practice_navigation = PracticeNavigation(layout_only=True)
+        self.confirmed_layout = None
+
+    def settle_top(self, record):
+        deadline = monotonic() + self.trial.wait
+        prior = record.frame
+        while wait_for_probe(deadline):
+            current = self.trial.frame()
+            if self.same_view(prior, current):
+                return self.frame_record(current)
+            prior = current
+        raise SafetyPause("type2_transition_not_stable")
 
     def normalize_top(self, record):
-        frame = record.frame
-        if self.recovered is not None or self.practice_layout(frame) == "four_tabs":
+        if self.recovered is not None:
             return record
+        navigation = self.practice_layout(record.frame)
+        if (self.initial and self.resume is not None
+                or self.confirmed_layout and navigation and navigation != self.confirmed_layout):
+            record = self.settle_top(record)
+            navigation = self.practice_layout(record.frame)
+        if navigation == "four_tabs":
+            return record
+        frame = record.frame
         raw = recognize_image(self.trial.scratch, self.request)
         detected = detect_reference(frame.original, raw, round(frame.top * frame.sy), self.scale)
         if detected.kind != "type2" or not detected.reference["expanded"]:
@@ -80,7 +100,7 @@ class ProductionLive(Type2Live):
                 screen, reading, _ = self.read_production_top(after, expected)
                 if (reading.detection.reference and screen.number == detected.current
                         and screen.case_number == detected.number
-                        and name_matches(reading.detection.name, detected.name)
+                        and case_name_matches(reading.detection.name, detected.name)
                         and screen.answered == frame.next_enabled):
                     return self.frame_record(after)
                 raise Pause("折叠參考資料后，题号、案例或作答状态有变")
@@ -99,6 +119,9 @@ class ProductionLive(Type2Live):
             self.recovered = None
         screen, reading, raw = self.read_production_top(frame, self.expected_counters())
         self.counter.remember(frame, screen.total)
+        if self.current is not None and not self.current.same_question(screen):
+            self.bound_case = None
+        self.confirmed_layout = "three_tabs" if reading.detection.reference else "four_tabs"
         self.raw_view = frame
         self.expected_next = None
         return screen, reading, raw
@@ -123,10 +146,11 @@ class ProductionLive(Type2Live):
                 transitioning = self.expected_next is not None or (self.initial and self.resume is not None)
                 transient = (error.code in {"option_geometry_disagrees", "missing_stem",
                                             "missing_stem_ink", "identity_recheck_region_ambiguous",
-                                            "reference_view_not_stable"}
+                                            "reference_view_not_stable", "type2_transition_not_stable"}
                              or error.code == "type2_unconfirmed" and str(error).endswith((
                                  "insufficient_case_evidence", "question_counter_ambiguous",
-                                 "type2_case_card_unconfirmed", "question_options_not_fully_visible",
+                                 "type2_case_card_unconfirmed", "header_card_name_unconfirmed",
+                                 "question_options_not_fully_visible",
                                  "reference_controls_unconfirmed", "reference_question_identity_unconfirmed")))
                 if not transitioning or not transient or attempt == 2:
                     raise
@@ -155,16 +179,21 @@ class ProductionLive(Type2Live):
             raw = recognize_pixels(question, self.request, "Type 2 题面")
             raw["lines"].extend(counter["lines"])
             raw["counter_verification"] = proof
-        if self.verified_card is not None:
-            raw["case_card"] = self.verified_card
-        if navigation == "three_tabs" or (navigation is None and detect_reference(
-                frame.original, raw, round(frame.top * frame.sy), self.scale).kind == "type2"):
+        reference = navigation == "three_tabs" or (navigation is None and detect_reference(
+            frame.original, raw, round(frame.top * frame.sy), self.scale).kind == "type2")
+        raw = dict(raw)
+        raw.pop("case_card", None)
+        raw.pop("reference_layout", None)
+        card = self.card_for_frame(frame, raw, reference)
+        if card is not None:
+            raw["case_card"] = card
+        if reference:
             raw["reference_layout"] = True
         reading = build_reading([self.trial.scratch], [raw], self.scale, self.trial.settings, self.trial.templates,
-                                reread_title=self.reread_card_title)
+                                reread_title=self.reread_card_title, reread_breadcrumb=self.reread_case_breadcrumb)
         if reading.counter not in expected or not secondary_identity(
                 self.trial.scratch, reading, self.request, counter_proof=proof,
-                case_card=self.verified_card)["matches"]:
+                case_card=card)["matches"]:
             raise Pause("Type 2 案例或题号复核未通过")
         stem = reading.stem_ink
         fingerprint = sha256(str(stem.shape).encode() + stem.tobytes()).hexdigest()
@@ -172,15 +201,31 @@ class ProductionLive(Type2Live):
                         case_number=reading.detection.number)
         return screen, reading, {**raw, "case_card": reading.detection.card_proof}
 
+    def card_for_frame(self, frame, raw, reference):
+        top = frame.top * frame.sy
+        headers = [match[1].upper() for line in observations(raw)
+                   if top <= center_of_line_y(line) < top + 70 * frame.sy
+                   and (match := CASE_HEADER.search(unicodedata.normalize("NFKC", line["text"])))]
+        card = self.verified_card
+        layout = "three_tabs" if reference else "four_tabs"
+        prior_layout = self.confirmed_layout
+        last_case = self.current.case_number if self.current is not None else None
+        if card is not None:
+            last_case = card["number"]
+            prior_layout = "three_tabs" if card.get("source") == PDF_SOURCE else "four_tabs"
+        changed_layout = prior_layout is not None and prior_layout != layout
+        changed_case = last_case is not None and len(headers) == 1 and headers[0] != last_case
+        if changed_layout or changed_case:
+            self.verified_card = self.verified_version = self.version_stamps = None
+            self.bound_case = self.case = self.raw_view = self.scrolled_anchor = None
+            return None
+        return card if card and headers == [card["number"]] else None
+
     def reread_card_title(self, image, lines):
-        boxes = [line["bbox_px"] for line in lines]
-        pad = 3 * self.scale
-        crop = image.crop((max(0, round(min(x for x, _, _, _ in boxes)) - pad),
-                           max(0, round(min(y for _, y, _, _ in boxes)) - pad),
-                           min(image.width, round(max(x + w for x, _, w, _ in boxes)) + pad),
-                           min(image.height, round(max(y + h for _, y, _, h in boxes)) + pad)))
-        return " ".join(row["text"] for row in observations(
-            recognize_pixels(crop, self.request, "案例卡片标题复核")))
+        return reread_case_lines(image, lines, self.scale, self.request, "案例卡片标题复核")
+
+    def reread_case_breadcrumb(self, image, lines):
+        return reread_case_lines(image, lines, self.scale, self.request, "案例题头复核")
 
     @staticmethod
     def case_stamps(version):
@@ -197,7 +242,7 @@ class ProductionLive(Type2Live):
         summary = read_json(before / "reading.json")
         case = read_field(row, "case_ref")
         verify_case(ledger, screen, case, summary)
-        self.verified_card = summary.get("reference_proof")
+        self.verified_card = summary.get("reference_proof") or summary.get("case_card_proof")
         if self.verified_card is None:
             with Image.open(before / "window.png") as image:
                 fingerprint = ink_fingerprint(image, summary["pdf_card_window_px"])
@@ -275,8 +320,8 @@ class ProductionLive(Type2Live):
         confirmed = self.observe()
         if (not screen.same_question(confirmed) or not confirmed.answered
                 or self.reading.layout.answer != answered["correct_answer"]
-                or not name_matches(self.reading.detection.name, answered["case_name"])
-                or not name_matches(self.reading.detection.card_title, answered["pdf_card_title"])):
+                or not case_name_matches(self.reading.detection.name, answered["case_name"])
+                or not case_name_matches(self.reading.detection.card_title, answered["pdf_card_title"])):
             raise Pause("回到题首后的题目、案例或作答证据不一致")
 
     def navigation_options(self, screen, work, evidence):
@@ -288,8 +333,8 @@ class ProductionLive(Type2Live):
                              == ink_fingerprint(latest, detected.stem_box))
             if ((detected.current, detected.total, detected.number, snapshot["answered"])
                     != (screen.number, screen.total, screen.case_number, screen.answered)
-                    or not same_stem or not name_matches(current.name, detected.name)
-                    or not name_matches(current.card_title, detected.card_title)):
+                    or not same_stem or not case_name_matches(current.name, detected.name)
+                    or not case_name_matches(current.card_title, detected.card_title)):
                 raise Pause("打开 PDF 前题目、案例或作答状态改变")
             atomic_json(self.pdf_open, {"screen": asdict(screen), "work": str(work), "evidence": str(evidence),
                                         "window_sha256": file_hash(evidence / "pre_open.png"),
@@ -316,7 +361,8 @@ class ProductionLive(Type2Live):
             raise Pause("中断 PDF 的原题证据未通过完整性检查")
         recovery = work / "return-recovery" / uuid4().hex
         LOG.info("恢复 %d/%d 案例 %s 的 PDF 返回核验", screen.number, screen.total, screen.case_number)
-        recover_interrupted_return(self.config, work / "cache", previous, recovery)
+        recover_interrupted_return(self.config, work / "cache", previous, recovery,
+                                   fast_case_scroll=self.fast_case_scroll)
 
     def saved_frame(self, path):
         frame = Frame(path, self.trial.practice.window, self.trial.settings, self.trial.templates)
@@ -435,7 +481,7 @@ class ProductionLive(Type2Live):
             reading = build_reading(paths, raw, self.scale, self.trial.settings, self.trial.templates, pairs)
             current = after
             if (reading.counter != before.counter or reading.detection.number != before.detection.number
-                    or not name_matches(reading.detection.name, before.detection.name)
+                    or not case_name_matches(reading.detection.name, before.detection.name)
                     or not same_visible_stem(before, reading) or reading.answered):
                 raise Pause("长题补图身份或作答状态有变")
             if reading.complete_options:
@@ -478,7 +524,7 @@ class ProductionLive(Type2Live):
         reading, _, scrolled = read_before(before, self.scale, self.trial.settings, self.trial.templates)
         if (not scrolled or not reading.complete_options or reading.answered
                 or reading.counter != self.reading.counter or reading.detection.number != screen.case_number
-                or not name_matches(reading.detection.name, self.reading.detection.name)
+                or not case_name_matches(reading.detection.name, self.reading.detection.name)
                 or not same_visible_stem(self.reading, reading)):
             raise Pause("长题完整选项与当前作答位置不匹配")
         point = frame.option_a()

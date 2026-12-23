@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .atomic_files import atomic_json
 from .case_ocr import load_cache
-from .case_navigation import name_matches
+from .case_navigation import case_name_matches
 from .pipeline_state import COMPLETE, Pause, check_space, file_hash, publish, read_json, verify_bundle
 from .type2_excel import version_key, workbook_data, write_xlsx
 from .type2_production import capture_proof, progress, verified_case
@@ -55,8 +55,8 @@ def audit_questions(session, ledger, cursor):
                 cases[key] = (case, content)
             saved_case, content = cases[key]
             if (case != saved_case or case["number"] != screen.case_number
-                    or not name_matches(before["case_name"], content["identity"]["name"])
-                    or not name_matches(before["pdf_card_title"], content["identity"]["card_title"])):
+                    or not case_name_matches(before["case_name"], content["identity"]["name"])
+                    or not case_name_matches(before["pdf_card_title"], content["identity"]["card_title"])):
                 raise Pause("案例关联与已核验正文不一致")
             case_versions[case["uid"]] = version
             answer = confirmed_action(ledger, screen, "answer")

@@ -2,6 +2,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -15,7 +16,9 @@ from src.app_scraping.pipeline_state import Pause, Scope, file_hash, lock, read_
 from src.app_scraping.type2_delivery import export_delivery
 from src.app_scraping.type2_production import ProductionSession
 from src.app_scraping.type2_production_live import ProductionLive
-from src.app_scraping.unified_pipeline import Screen
+from src.app_scraping.type2_live import Type2Live
+from src.app_scraping.type2_question import SafetyPause
+from src.app_scraping.unified_pipeline import Screen, read_field
 from src.app_scraping.vision_ocr import RecognitionError
 
 
@@ -126,6 +129,41 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(self.driver.answers, [1])
         self.assertEqual(self.driver.turns, [])
         self.assertIsNone(self.session.deferred(self.ledger, self.scope.question_uid("type2", 1)))
+
+    def test_safe_ocr_parsing_pauses_defer_but_identity_conflicts_still_stop(self):
+        def defer_error(capture, screen, case, **kwargs):
+            if screen.number == 1:
+                raise SafetyPause("explanation_layout_unconfirmed")
+            return result(capture, screen, case)
+
+        with (patch("src.app_scraping.type2_production.recognize_type2_capture", side_effect=defer_error),
+              patch("src.app_scraping.type2_production.verified_case")):
+            status = self.session.run(2)
+        self.assertEqual((status["status"], self.driver.turns), ("completed", [1]))
+        uid1 = self.scope.question_uid("type2", 1)
+        self.assertEqual(self.ledger.question(uid1)["state"], "ocr_pending")
+        self.assertIsNotNone(self.session.deferred(self.ledger, uid1))
+        # Fatal safety pause must never be deferred (question 1 is ocr_pending).
+        q1 = Screen.decode(read_field(self.ledger.question(uid1), "evidence"))
+        with self.assertRaisesRegex(SafetyPause, "case_identity_conflict"):
+            with (patch("src.app_scraping.type2_production.recognize_type2_capture",
+                        side_effect=SafetyPause("case_identity_conflict")),
+                  patch("src.app_scraping.type2_production.verified_case")):
+                self.session.process_ocr(self.ledger, q1, offline=False)
+
+    def test_confirm_scroll_origin_retries_transient_flicker_then_stops(self):
+        live = object.__new__(Type2Live)
+        first, flicker = object(), object()
+        live.same_view = staticmethod(lambda a, b: a is b)
+        live.trial = SimpleNamespace(frame=Mock(side_effect=[flicker, first]))
+        with patch("src.app_scraping.type2_live.sleep") as pause:
+            live.confirm_scroll_origin(first)
+        self.assertEqual(pause.call_count, 1)
+        live.trial = SimpleNamespace(frame=Mock(side_effect=[flicker, flicker, flicker]))
+        with patch("src.app_scraping.type2_live.sleep") as pause:
+            with self.assertRaisesRegex(Pause, "viewport changed before explanation scroll"):
+                live.confirm_scroll_origin(first)
+        self.assertEqual(pause.call_count, 2)
 
     def test_incomplete_capture_does_not_reach_deferred_ocr(self):
         original = self.driver.capture

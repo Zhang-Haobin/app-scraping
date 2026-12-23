@@ -60,6 +60,51 @@ def name_matches(first, second):
     return bool(left) and (left == right or (len(left) >= 6 and len(left) >= len(right) * .65 and right.startswith(left)))
 
 
+def title_particle_variant(first, second):
+    """Internal 的 particle(s) may be dropped by OCR in an otherwise identical case title."""
+    short, long = sorted((normalized(first), normalized(second)), key=len)
+    if len(short) < 6 or not 1 <= len(long) - len(short) <= 2:
+        return False
+    i = j = dropped = 0
+    while i < len(short) and j < len(long):
+        if short[i] == long[j]:
+            i += 1
+            j += 1
+        elif long[j] == "的" and 0 < j < len(long) - 1:
+            dropped += 1
+            j += 1
+        else:
+            return False
+    while j < len(long) - 1 and long[j] == "的":
+        dropped += 1
+        j += 1
+    return i == len(short) and j == len(long) and dropped == len(long) - len(short)
+
+
+def case_name_matches(first, second):
+    """Match normalized case names, allowing dropped internal 的 particle(s) from OCR."""
+    return name_matches(first, second) or title_particle_variant(first, second)
+
+
+def reread_case_lines(image, lines, scale, request, label):
+    boxes = [line["bbox_px"] for line in lines]
+    pad = 3 * scale
+    crop = image.crop((max(0, round(min(x for x, _, _, _ in boxes)) - pad),
+                       max(0, round(min(y for _, y, _, _ in boxes)) - pad),
+                       min(image.width, round(max(x + w for x, _, w, _ in boxes)) + pad),
+                       min(image.height, round(max(y + h for _, y, _, h in boxes)) + pad)))
+    return " ".join(row["text"] for row in observations(recognize_pixels(crop, request, label)))
+
+
+def checked_breadcrumb_name(text, expected):
+    header = CASE_HEADER.search(unicodedata.normalize("NFKC", text))
+    if header is None:
+        return ""
+    if header[1].upper() != expected:
+        raise IdentityConflict("案例题头与局部重读的案例编号不一致。")
+    return header[2].strip()
+
+
 def box_center(box):
     x, y, right, bottom = box
     return (x + right) / 2, (y + bottom) / 2
@@ -183,8 +228,8 @@ def reference_question(image, ocr, top, scale, bottom, option_spans, stem_bottom
                    option_boxes=options, options_fully_visible=len(options) in (4, 5))
 
 
-def detect_case(image, ocr, content_top, scale, content_bottom=None, *, reread_title=None, option_spans=None,
-                stem_bottom=None):
+def detect_case(image, ocr, content_top, scale, content_bottom=None, *, reread_title=None, reread_breadcrumb=None,
+                option_spans=None, stem_bottom=None):
     cards = visual_cards(image, content_top, scale, content_bottom)
     lines = observations(ocr)
     body_bottom = image.height if content_bottom is None else min(image.height, content_bottom)
@@ -192,9 +237,12 @@ def detect_case(image, ocr, content_top, scale, content_bottom=None, *, reread_t
     links = [line for line in body if PDF_LINK.search(line["text"])]
     link_boxes = {box for box in cards if any(in_box(line, box) for line in links)}
     markers = [line for line in body if CASE_MARK.search(line["text"])]
-    headers = [m for line in markers if (m := CASE_HEADER.search(unicodedata.normalize("NFKC", line["text"])))]
+    headers = [(line, m) for line in markers if (m := CASE_HEADER.search(unicodedata.normalize("NFKC", line["text"])))]
+    header = headers[0] if len(headers) == 1 else None
     saved = ocr.get("case_card")
-    if not link_boxes and saved and len(headers) == 1 and saved["number"] == headers[0][1].upper():
+    if saved and saved.get("source") == PDF_SOURCE:
+        saved = None
+    if not link_boxes and saved and header and saved["number"] == header[1].group(1).upper():
         link_boxes = {box for box in cards if ink_fingerprint(image, box) == saved["ink"]}
     if len(link_boxes) > 1:
         return Detection("unknown", "multiple_pdf_entries", ocr=ocr)
@@ -230,30 +278,49 @@ def detect_case(image, ocr, content_top, scale, content_bottom=None, *, reread_t
     current, total = numbers.pop()
     if pdf_box is None:
         return Detection("type1", current=current, total=total, option_boxes=options, ocr=ocr)
-    header = headers[0]
-    number, name = header[1].upper(), header[2].strip()
+    header_row, match = header
+    number, name = match[1].upper(), match[2].strip()
     # A title can occupy multiple Vision observations or wrap inside its card.
     title_lines = [line for line in body if in_box(line, pdf_box) and not PDF_LINK.search(line["text"])
                    and center_of_line(line)[0] >= pdf_box[0] + .08 * (pdf_box[2] - pdf_box[0])
                    and any(ch.isalnum() for ch in line["text"])]
     title = " ".join(line["text"].strip() for line in sorted(title_lines, key=center_of_line_y))
     fingerprint = ink_fingerprint(image, pdf_box)
+    alias = False
     if saved and saved["number"] == number and saved["ink"] == fingerprint:
-        name, title = saved["name"], saved["title"]
+        prior_name, prior_title = saved["name"], saved["title"]
+        alias = saved.get("title_alias_verified", False) and title_particle_variant(prior_name, prior_title)
+        if (reread_breadcrumb is not None and not case_name_matches(prior_name, name)
+                and not (alias and case_name_matches(prior_title, name))):
+            local_name = checked_breadcrumb_name(reread_breadcrumb(image, [header_row]), number)
+            if (not case_name_matches(prior_name, local_name)
+                    and not (alias and case_name_matches(prior_title, local_name))):
+                return Detection("unknown", "header_card_name_unconfirmed", ocr=ocr)
+        name, title = prior_name, prior_title
     elif not name_matches(name, title) and reread_title is not None and title_lines:
         rows = reread_title(image, title_lines)
         if name_matches(name, rows):
             title = rows
-    if not name_matches(name, title):
+        elif rows and reread_breadcrumb is not None:
+            local_name = checked_breadcrumb_name(reread_breadcrumb(image, [header_row]), number)
+            if name_matches(local_name, rows):
+                name, title = local_name, rows
+            elif (normalized(local_name) == normalized(name) and normalized(rows) == normalized(title)
+                  and title_particle_variant(local_name, rows)):
+                name, title, alias = local_name, rows, True
+    if not alias and not name_matches(name, title):
         return Detection("unknown", "header_card_name_unconfirmed", ocr=ocr)
     stem_box = (pdf_box[0], pdf_box[3], pdf_box[2], stem_bottom if stem_bottom is not None else options[0][1])
     stem_lines = [line["text"] for line in sorted(body, key=center_of_line_y) if in_box(line, stem_box)]
     if not stem_lines:
         return Detection("unknown", "question_stem_missing", ocr=ocr)
+    card_proof = {"number": number, "ink": fingerprint, "name": name, "title": title}
+    if alias:
+        card_proof["title_alias_verified"] = True
     return Detection("type2", current=current, total=total, number=number, name=name, card_title=title,
                      card_box=pdf_box, stem_box=stem_box, stem_lines=tuple(stem_lines[:2]), option_boxes=options,
                      options_fully_visible=len(options) in (4, 5), ocr=ocr,
-                     card_proof={"number": number, "ink": fingerprint, "name": name, "title": title})
+                     card_proof=card_proof)
 
 
 def center_of_line_y(line):
@@ -343,7 +410,7 @@ def options_match(before, after, *, before_image=None, after_image=None, after_o
 def compare_snapshots(before, after, *, before_image=None, after_image=None, after_option_boxes=None):
     left, right = before["question"], after["question"]
     failures = [key for key in ("current", "total", "number") if left[key] != right[key]]
-    if not name_matches(left["name"], right["name"]):
+    if not case_name_matches(left["name"], right["name"]):
         failures.append("case_name")
     if before["stem_fingerprint"] != after["stem_fingerprint"]:
         failures.append("stem_fingerprint")
@@ -358,7 +425,7 @@ def compare_snapshots(before, after, *, before_image=None, after_image=None, aft
 def verify_returned_question(image, ocr, view, before, original, window, content_top, content_bottom=None):
     """Confirm the original question independently of whether its PDF link is readable."""
     prior = before["question"]
-    if paper_positions(view.gray, view.top, view.scale):
+    if paper_positions(view.gray, view.top, view.scale, viewport_bottom=content_bottom):
         return None, {"passed": False, "failures": ["pdf_viewer_still_open"]}
     if view.scale != before["pixel_scale"] or image.size != original.size:
         return None, {"passed": False, "failures": ["question_geometry_changed"]}
@@ -381,7 +448,7 @@ def verify_returned_question(image, ocr, view, before, original, window, content
     elif (card_proof and card_proof["number"] == match[1].upper()
           and any(ink_fingerprint(image, box) == card_proof["ink"] for box in cards)):
         name = card_proof["name"]
-    if match[1].upper() != prior["number"] or not name_matches(name, prior["name"]):
+    if match[1].upper() != prior["number"] or not case_name_matches(name, prior["name"]):
         return None, {"passed": False, "failures": ["case_identity_changed"]}
 
     # Align only by the saved question's visible option group. This tolerates a
@@ -442,6 +509,16 @@ def verify_returned_question(image, ocr, view, before, original, window, content
     return None, {"passed": False, "failures": ["question_alignment_or_counter_unconfirmed"]}
 
 
+def has_title_alias(detection):
+    return bool((detection.card_proof or {}).get("title_alias_verified")
+                and title_particle_variant(detection.name, detection.card_title))
+
+
+def case_heading_matches(detection, text):
+    return (case_name_matches(detection.name, text)
+            or has_title_alias(detection) and case_name_matches(detection.card_title, text))
+
+
 def viewer_close_button(image, ocr, view, detection):
     """Find a gray viewer header with the case name and a diagonal cross at its right."""
     if detection.reference:
@@ -452,7 +529,7 @@ def viewer_close_button(image, ocr, view, detection):
     band = (0, title_top, width, view.top)
     titles = [line["text"] for line in observations(ocr) if in_box(line, band)
               and center_of_line(line)[0] < width * .75]
-    if not any(name_matches(detection.name, title) for title in titles):
+    if not any(case_heading_matches(detection, title) for title in titles):
         return None
     gray = view.gray
     start_x = round(width * .82)
@@ -485,17 +562,18 @@ def verify_identity(detection, pdf_reading, viewer_reading=None):
     conflicts = [value for value in explicit_ids if value.upper() != expected]
     conflicts.extend(value for value in document_ids if expected_numeric is not None
                      and int(value) != int(expected_numeric[1]))
+    alias = has_title_alias(detection)
     title_hits = [title for title in heading
-                  if name_matches(detection.name, title) and name_matches(detection.card_title, title)]
+                  if case_heading_matches(detection, title) and (alias or case_name_matches(detection.card_title, title))]
     explicit_match = bool(explicit_ids and not conflicts)
     coded_match = bool(document_ids and expected_numeric is not None and not conflicts)
     # A conflicting specific title cannot be overridden by a document code.
     other_case_titles = [title for title in heading if normalized(title).endswith(("個案", "个案"))
-                         and len(normalized(title)) >= 6 and not name_matches(detection.name, title)]
+                         and len(normalized(title)) >= 6 and not case_heading_matches(detection, title)]
     viewer_title_matches = viewer_reading is not None and any(
-        name_matches(detection.name, line["text"]) for line in observations(viewer_reading)
+        case_heading_matches(detection, line["text"]) for line in observations(viewer_reading)
     )
-    passed = bool(name_matches(detection.name, detection.card_title) and not conflicts and not other_case_titles
+    passed = bool((alias or case_name_matches(detection.name, detection.card_title)) and not conflicts and not other_case_titles
                   and (title_hits or viewer_title_matches and (explicit_match or coded_match)))
     return {"status": "verified" if passed else "rejected", "case_key": detection.case_key, "number": detection.number,
             "name": detection.name, "card_title": detection.card_title, "pdf_title_matches": title_hits,
@@ -503,6 +581,47 @@ def verify_identity(detection, pdf_reading, viewer_reading=None):
             "conflicts": conflicts, "other_case_titles": other_case_titles, "viewer_title_verified": viewer_title_matches,
             "pdf_reading": pdf_reading,
             "viewer_reading": viewer_reading, "verified_at_unix": time.time()}
+
+
+def reread_pdf_title(paper, detection, pdf_reading, viewer_reading, identity, ocr_request, *, timing=None):
+    """Re-OCR a single near-matching PDF heading line at 3x when viewer agrees and no conflict exists."""
+    if (identity["status"] == "verified" or identity["conflicts"] or identity["other_case_titles"]
+            or not identity["viewer_title_verified"]):
+        return identity
+    targets = {normalized(text) for text in (detection.name, detection.card_title) if normalized(text)}
+    limit_y = pdf_reading["size_px"][1] * .28
+    candidates = [
+        line for line in observations(pdf_reading)
+        if center_of_line_y(line) <= limit_y
+        and len(normalized(line["text"])) >= 6
+        and max(SequenceMatcher(None, normalized(line["text"]), target).ratio() for target in targets) >= .80
+    ]
+    if not candidates:
+        return identity
+    attempts = []
+    for line in candidates[:2]:
+        x, y, width, height = line["bbox_px"]
+        pad = 8
+        box = (max(0, round(x - pad)), max(0, round(y - pad)),
+               min(paper.width, round(x + width + pad)), min(paper.height, round(y + height + pad)))
+        crop = paper.crop(box)
+        if crop.width < 10 or crop.height < 6:
+            continue
+        for mode, source in (("color", crop), ("grayscale", crop.convert("L").convert("RGB"))):
+            scaled = source.resize((source.width * 3, source.height * 3), Image.Resampling.LANCZOS)
+            reread = (recognize_pixels(scaled, ocr_request) if timing is None
+                      else timing.call("ocr.pdf_title_reread", recognize_pixels, scaled, ocr_request))
+            texts = [row["text"] for row in observations(reread)]
+            attempts.append({"source_text": line["text"], "crop_box_px": list(box),
+                             "mode": mode, "scale": 3, "texts": texts})
+            extra = [{**row, "bbox_px": list(line["bbox_px"])} for row in observations(reread)]
+            merged = {**pdf_reading, "lines": [*pdf_reading["lines"], *extra]}
+            rechecked = verify_identity(detection, merged, viewer_reading)
+            if rechecked["status"] == "verified":
+                rechecked["pdf_reading"] = pdf_reading
+                rechecked["pdf_title_reread"] = attempts
+                return rechecked
+    return {**identity, "pdf_title_reread": attempts}
 
 
 def reference_background(ocr):
@@ -549,8 +668,8 @@ def page_hashes(directory):
 def compatible_identity(identity, detected):
     return (isinstance(identity, dict) and identity.get("status") == "verified"
             and identity.get("case_key") == detected.case_key and identity.get("number") == detected.number
-            and name_matches(identity.get("name", ""), detected.name)
-            and name_matches(identity.get("card_title", ""), detected.card_title)
+            and case_name_matches(identity.get("name", ""), detected.name)
+            and case_name_matches(identity.get("card_title", ""), detected.card_title)
             and bool(identity.get("pdf_title_matches") or identity.get("pdf_case_numbers")
                      or identity.get("coded_case_numbers") or (identity.get("source") == PDF_SOURCE
                          and identity.get("reference_control") and identity.get("background_agreement", 0) >= .80))
@@ -575,7 +694,7 @@ class VerifiedCache(CaseCapture):
         if stored_key is not None and stored_key != detected.case_key:
             raise IdentityConflict("缓存案例键冲突。已有案例目录保持原样。")
         saved_name = self.previous.get("case_label", detected.name)
-        if not name_matches(saved_name, detected.name):
+        if not case_name_matches(saved_name, detected.name):
             raise IdentityConflict("缓存的案例名称冲突。已有案例目录保持原样。")
         super().__init__(directory, saved_name, None)
 
@@ -718,6 +837,11 @@ def detect_current(reader, view, request, content_top, footer_height=0, *, timin
             detection = reference_question(image, raw, round(content_top * view.scale), view.scale,
                                            content_bottom, **geometry)
         else:
+            if case_card is not None:
+                geometry["reread_title"] = lambda image, lines: reread_case_lines(
+                    image, lines, view.scale, request, "案例卡片标题复核")
+                geometry["reread_breadcrumb"] = lambda image, lines: reread_case_lines(
+                    image, lines, view.scale, request, "案例题头复核")
             detection = detect_case(image, raw, round(content_top * view.scale), view.scale, content_bottom, **geometry)
         if detection.kind == "type2":
             lines = [line for line in observations(detection.ocr)
@@ -837,7 +961,7 @@ def close_and_verify(reader, request, before, evidence_dir, content_top, footer_
                         if (panel.reference and panel.reference["expanded"]
                                 and (panel.current, panel.total, panel.number) ==
                                     (detection.current, detection.total, detection.number)
-                                and name_matches(panel.name, detection.name)
+                                and case_name_matches(panel.name, detection.name)
                                 and reference_answer_state(image, view.scale) == before["answered"]):
                             toggle = panel.reference["toggle"]
             copyfile(reader.source, evidence_dir / "post_close.png")
@@ -888,7 +1012,7 @@ def reference_preview(reader, request, view, before, evidence, content_top):
         panel = detect_reference(image, raw, round(content_top * view.scale), view.scale)
         if (not panel.reference or not panel.reference["expanded"]
                 or (panel.current, panel.total, panel.number) != (prior.current, prior.total, prior.number)
-                or not name_matches(panel.name, prior.name)
+                or not case_name_matches(panel.name, prior.name)
                 or reference_answer_state(image, view.scale) != before["answered"]):
             raise NavigationError("展开參考資料后无法核验原题和作答状态。")
     copyfile(reader.source, evidence / "reference_expanded.png")
@@ -962,7 +1086,7 @@ def run_navigation(config, root, evidence_dir, viewer_top=VIEWER_TOP_POINTS, *, 
                 if cache.is_case_complete() and cache.return_validation.get("status") == "verified":
                     stable = reader.stable()
                     _, unchanged = detect_current(reader, stable, request, content_top, footer_height, timing=timing,
-                                                  **(options if reference_layout else {}))
+                                                  **options)
                     check = compare_snapshots(before, unchanged) if unchanged else {"passed": False}
                     atomic_json(evidence_dir / "cache_hit_validation.json", check)
                     if not check["passed"]:
@@ -1015,6 +1139,9 @@ def run_navigation(config, root, evidence_dir, viewer_top=VIEWER_TOP_POINTS, *, 
                     else:
                         identity = timing.call("pdf_identity_verification", verify_identity, detection, reading,
                                                viewer_reading)
+                        if identity["status"] != "verified":
+                            identity = reread_pdf_title(paper, detection, reading, viewer_reading, identity,
+                                                        ocr_request, timing=timing)
                     identity["question_header"] = {"number": detection.number, "name": detection.name,
                                                    "raw_ocr": detection.ocr}
                     atomic_json(evidence_dir / "identity.json", identity)
@@ -1058,7 +1185,8 @@ def run_navigation(config, root, evidence_dir, viewer_top=VIEWER_TOP_POINTS, *, 
             atomic_json(evidence_dir / "run.json", result)
 
 
-def recover_interrupted_return(config, cache_root, previous, evidence, *, viewer_top=VIEWER_TOP_POINTS):
+def recover_interrupted_return(config, cache_root, previous, evidence, *, viewer_top=VIEWER_TOP_POINTS,
+                               fast_case_scroll=False):
     """Return from a journaled PDF open and keep verified pages for the next run."""
     before = load_json(previous / "pre_open_snapshot.json")
     detected = Detection(**before["question"])
@@ -1074,7 +1202,7 @@ def recover_interrupted_return(config, cache_root, previous, evidence, *, viewer
         cache = VerifiedCache(directory, detected)
         with TemporaryDirectory(prefix="case-return-") as temp:
             reader = LiveReader(config, viewer_top, Path(temp) / "view.png")
-            if detected.reference:
+            if detected.reference or fast_case_scroll:
                 reader.fast_case_scroll = True
             settings = config["collection"]["trial"]
             close_and_verify(reader, make_request(), before, evidence, settings["header_height"],
